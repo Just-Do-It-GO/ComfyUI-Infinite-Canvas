@@ -8,11 +8,22 @@ import { ref } from "vue";
 
 export const preview = ref(null); // { media: [...], index: n }
 
+// 能进预览的类型：文本 / 未知类型点开只有一片空白，不如不弹
+const MEDIA_KINDS = ["image", "video", "audio"];
+
 export function openPreview(res, index) {
-  const item = res?.items?.[index];
-  // 文本 / 未知类型没有能看的内容，不弹预览
-  if (!item || !["image", "video", "audio"].includes(item.kind)) return;
-  preview.value = { media: res.items, index };
+  const items = res?.items || [];
+  const item = items[index];
+  if (!item || !MEDIA_KINDS.includes(item.kind)) return;
+  preview.value = { media: items, index };
+}
+
+/** 直接用一组媒体项开预览：用户消息里的附件不是「产物卡」，没有 items 包一层 */
+export function openPreviewItems(items, index) {
+  const list = (items || []).filter((item) => item && MEDIA_KINDS.includes(item.kind));
+  if (!list.length) return;
+  const at = Math.max(0, Math.min(Number(index) || 0, list.length - 1));
+  preview.value = { media: list, index: at };
 }
 
 export function closePreview() {

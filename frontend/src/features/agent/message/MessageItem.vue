@@ -5,18 +5,21 @@
     <span>{{ msg.text }}</span>
   </div>
   <div v-if="msg.role !== 'divider' && hasBubble(msg)" class="ap-bubble" :class="{ 'is-error': msg.error }">
-    <!-- 附件缩略图：图片可点开新标签页看原图 -->
-    <div v-if="attachedImages(msg).length" class="ap-attachments">
-      <a
-        v-for="(img, j) in attachedImages(msg)"
+    <!-- 附件缩略图：点开走系统里的全屏预览，和产物是同一套缩放 / 拖动；
+         拖到画布时用统一的堆叠拖拽影像，和素材库 / 产物卡一样 -->
+    <div v-if="attachmentItems(msg).length" class="ap-attachments">
+      <button
+        v-for="(img, j) in attachmentItems(msg)"
         :key="j"
-        :href="img"
-        target="_blank"
-        rel="noopener"
+        type="button"
         class="ap-attachment"
+        draggable="true"
+        :title="`查看 ${img.name}`"
+        @click="openAttachment(msg, img)"
+        @dragstart="onAttachmentDragStart($event, img)"
       >
-        <img :src="img" alt="附件" />
-      </a>
+        <img :src="img.url" :alt="img.name" draggable="false" />
+      </button>
     </div>
     <!-- 附件：视频 / 音频只列名字（文件在 input 目录里），
          粘贴的长文本收成一张卡片（正文随消息发给模型，这里不铺开） -->
@@ -44,7 +47,15 @@
             <span class="ap-file-meta">{{ textMeta(f) }}</span>
           </span>
         </span>
-        <span v-else-if="f.kind !== 'image'" class="ap-file-chip" :title="f.name">
+        <!-- 视频 / 音频：只露文件名，点开同样走全屏预览（有播放控件） -->
+        <button
+          v-else-if="f.kind !== 'image'"
+          type="button"
+          class="ap-file-chip"
+          :disabled="!f.ref"
+          :title="f.ref ? `查看 ${f.name}` : f.name"
+          @click="openAttachment(msg, f)"
+        >
           <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
             <path
               v-if="f.kind === 'video'"
@@ -64,7 +75,7 @@
             />
           </svg>
           {{ f.name }}
-        </span>
+        </button>
       </template>
     </div>
     <!-- 过程流：思考 + 工具调用按时间排成一块。流式期间自动展开、
@@ -218,6 +229,9 @@
 import { nextTick, watch } from "vue";
 import { toast } from "../../../shared/useToast.js";
 import { flushMessages, skillNameOf, viewUrlOf } from "../useAgent.js";
+import { openPreviewItems } from "../useAgentPreview.js";
+import { FILE_ASSET_DRAG_TYPE } from "../../../shared/assetDrag.js";
+import { setDragPreview } from "../../../shared/dragPreview.js";
 import {
   copyText,
   displayText,
@@ -244,18 +258,67 @@ const props = defineProps({
 // retry-images：用户点了提示条上的「重试带图」，由面板把上一条提问重发一次
 const emit = defineEmits(["scroll", "retry-images"]);
 
-// 用户发的图片地址：新消息只存文件引用（files 里的 filename / subfolder / type），
-// 这里拼成 /view 地址；老消息存的是 data URL，原样用。
-// 消息里不再带 base64，否则悬停就露一串 data:image/png;base64，会话文件也被撑大
-function attachedImages(msg) {
+// 用户发的附件：新消息只存文件引用（files 里的 ref），这里拼成 /view 地址；
+// 老消息存的是 data URL，原样用。消息里不再带 base64，否则悬停就露一串
+// data:image/png;base64，会话文件也被撑大。
+const MEDIA_KINDS = ["image", "video", "audio"];
+
+/** 消息里所有能预览的附件（图片 / 视频 / 音频），按附件顺序。
+ *  返回预览组件认的形状（name / kind / url / ref），整组一起给才能左右切 */
+function mediaItems(msg) {
   const list = [];
   for (const f of msg.files || []) {
-    if (f.kind !== "image" || !f.ref || !f.ref.filename) continue;
-    list.push(viewUrlOf(f.ref));
+    if (!MEDIA_KINDS.includes(f.kind)) continue;
+    const url = f.ref && f.ref.filename ? viewUrlOf(f.ref) : f.url || "";
+    if (!url) continue;
+    list.push({
+      name: f.name || (f.ref && f.ref.filename) || "",
+      kind: f.kind,
+      url,
+      ref: f.ref || null,
+    });
   }
-  // 有文件引用的（新消息、以及落了盘的老消息）一律走 /view 地址；
-  // data URL 只兜上传失败、没有引用的图
-  return list.length ? list : msg.images || [];
+  if (list.length) return list;
+  // 上传失败、没有文件引用的兜底：只有 data URL，名字只能用序号
+  return (msg.images || []).map((url, i) => ({
+    name: `附件 ${i + 1}`,
+    kind: "image",
+    url,
+    ref: null,
+  }));
+}
+
+/** 缩略图网格只要图片：视频 / 音频在下面按文件名列，铺成格子太占地方 */
+function attachmentItems(msg) {
+  return mediaItems(msg).filter((item) => item.kind === "image");
+}
+
+/** 点缩略图 / 文件条：走产物那套全屏预览，不再开新标签页。
+ *  target 可能是 mediaItems 里的项，也可能是 msg.files 里的原始附件——
+ *  统一按 url 找下标，因为缩略图网格只显示图片，下标和整组对不上 */
+function openAttachment(msg, target) {
+  const list = mediaItems(msg);
+  const url =
+    target?.url || (target?.ref && target.ref.filename ? viewUrlOf(target.ref) : "");
+  const at = list.findIndex((item) => item.url === url);
+  openPreviewItems(list, at < 0 ? 0 : at);
+}
+
+/** 拖图到画布：载荷和素材库 / 产物卡同一种，影子也走同一套堆叠影像 */
+function onAttachmentDragStart(event, item) {
+  const ref = item?.ref;
+  if (!ref || !ref.filename || !event.dataTransfer) return;
+  event.dataTransfer.effectAllowed = "copy";
+  event.dataTransfer.setData("text/plain", ref.filename);
+  event.dataTransfer.setData(
+    FILE_ASSET_DRAG_TYPE,
+    JSON.stringify([
+      { filename: ref.filename, subfolder: ref.subfolder || "", type: ref.type || "input" },
+    ])
+  );
+  // 传 url 而不是元素：统一影像那边会按 96px 铺一张 cover 的缩略图，
+  // 和从素材库 / 产物卡拖出来的观感一致
+  setDragPreview(event, [item.url]);
 }
 
 // ---------------------------------------------------------------- 正文代码块折叠
@@ -577,10 +640,17 @@ async function copyMsgText(msg) {
 .ap-attachment {
   width: 64px;
   height: 64px;
+  padding: 0;
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--c-line);
+  background: none;
   display: block;
+  cursor: zoom-in;
+}
+
+.ap-attachment:hover {
+  border-color: var(--c-accent);
 }
 
 .ap-attachment img {
@@ -604,13 +674,25 @@ async function copyMsgText(msg) {
   gap: 4px;
   max-width: 100%;
   padding: 3px 7px;
+  border: none;
   border-radius: 6px;
   background: color-mix(in srgb, var(--c-text) 8%, transparent);
   color: var(--c-muted);
+  font-family: inherit;
   font-size: 11px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  cursor: zoom-in;
+}
+
+.ap-file-chip:disabled {
+  cursor: default;
+}
+
+.ap-file-chip:not(:disabled):hover {
+  color: var(--c-text);
+  background: color-mix(in srgb, var(--c-text) 14%, transparent);
 }
 
 .ap-file-chip svg {
