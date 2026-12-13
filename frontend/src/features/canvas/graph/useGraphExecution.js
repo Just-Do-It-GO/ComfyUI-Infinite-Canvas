@@ -848,5 +848,8 @@ export function useGraphExecution({
     markScheduling, clearScheduling,
     uploadAsset, replaceMediaItem,
     spawnDetachedNode, spawnMediaNodeAt, spawnItemsNodeAt,
+    // 划线切线：App.vue 的手势收尾要调它。漏在这里 return 会让 useGraph() 的
+    // ...exec 拿不到，调用时报「cutEdges is not a function」
+    cutEdges,
   };
 }
