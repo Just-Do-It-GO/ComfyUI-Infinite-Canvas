@@ -1,7 +1,7 @@
 [project]
 name = "infinite-canvas"
 description = "把 ComfyUI 的生成流程放进一张无限画布：节点即素材，拖线即派发，支持真实进度、资产库与提示词库"
-version = "0.9.6"
+version = "0.9.7"
 license = { text = "PolyForm-Noncommercial-1.0.0" }
 requires-python = ">=3.9"
 dependencies = []
