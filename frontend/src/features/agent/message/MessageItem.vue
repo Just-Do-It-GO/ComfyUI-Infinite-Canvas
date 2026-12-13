@@ -134,7 +134,12 @@
               </svg>
             </button>
           </div>
-          <pre class="ap-code-body" :class="{ 'is-collapsed': !isCodeOpen(msg, pi) }">{{ part.text }}</pre>
+          <pre
+            class="ap-code-body"
+            :class="{ 'is-collapsed': !isCodeOpen(msg, pi) }"
+            :ref="(el) => setCodeBody(pi, el)"
+            @scroll.passive="onCodeScroll(pi, $event)"
+          >{{ part.text }}</pre>
         </div>
         <span v-else class="ap-plain" v-text="part.text" />
       </template>
@@ -210,6 +215,7 @@
 </template>
 
 <script setup>
+import { nextTick, watch } from "vue";
 import { toast } from "../../../shared/useToast.js";
 import { flushMessages, skillNameOf, viewUrlOf } from "../useAgent.js";
 import {
@@ -227,7 +233,7 @@ import ProcessFlow from "./ProcessFlow.vue";
 import PendingOps from "./PendingOps.vue";
 import ResultGrid from "./ResultGrid.vue";
 
-defineProps({
+const props = defineProps({
   // 一条消息：user / assistant / divider
   msg: { type: Object, required: true },
   // 在 messages 里的下标：跳轮次靠 [data-msg-i] 定位
@@ -276,7 +282,55 @@ function toggleCode(msg, pi) {
   next[pi] = !isCodeOpen(msg, pi);
   msg.codeOpen = next;
   flushMessages();
+  // 展开时如果这一块还在跟随输出，直接落到最新内容：
+  // 展开的目的就是看最新的那几行，停在开头等于没展开
+  if (isCodeOpen(msg, pi) && msg.streaming && codeFollow.get(pi) !== false) {
+    nextTick(() => scrollCodeToEnd(pi));
+  }
 }
+
+// ---------------------------------------------------------------- 代码块跟随输出
+// 代码块有 420px 限高，超出后内部滚动。流式输出时内容一直往下长，
+// 不跟着滚的话用户看到的一直是开头几行，会以为已经输出完了。
+//
+// 跟随是有条件的：用户往上翻过就不再拽回来（和对话区那个「回到底部」同一个道理），
+// 自己滚回底部后自动恢复。
+const codeBodies = new Map(); // 段号 -> <pre>
+const codeFollow = new Map(); // 段号 -> 是否跟随底部（没记录过 = 跟随）
+
+function setCodeBody(pi, el) {
+  if (!el) {
+    codeBodies.delete(pi);
+    return;
+  }
+  // Vue 3 的函数式 ref 每次 patch 都会调，只有第一次挂载才需要主动落底
+  const first = !codeBodies.has(pi);
+  codeBodies.set(pi, el);
+  if (first && props.msg.streaming) nextTick(() => scrollCodeToEnd(pi));
+}
+
+function scrollCodeToEnd(pi) {
+  const el = codeBodies.get(pi);
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+function onCodeScroll(pi, event) {
+  const el = event.currentTarget;
+  // 8px 容差：亚像素滚动位置会把「正好在底部」判成 false，跟随就被误关了
+  codeFollow.set(pi, el.scrollHeight - el.scrollTop - el.clientHeight <= 8);
+}
+
+// 正文一变就滚。flush: "post" 保证跑在 DOM 更新之后——
+// 否则量到的还是上一帧的 scrollHeight，永远差一行
+watch(
+  () => (props.msg.streaming ? displayText(props.msg) : ""),
+  () => {
+    for (const pi of codeBodies.keys()) {
+      if (codeFollow.get(pi) !== false) scrollCodeToEnd(pi);
+    }
+  },
+  { flush: "post" },
+);
 
 async function copyCode(text) {
   const ok = await copyText(text);
