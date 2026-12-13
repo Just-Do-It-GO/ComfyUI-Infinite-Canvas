@@ -279,12 +279,37 @@ async def _emit_queue_position(session, origin, prompt_id, on_progress):
         pass
 
 
-async def exec_generate(args, request, timeout_default=600, turn=None, on_progress=None):
+# 等待生成的上限 / 下限（秒）。上限 30 分钟：慢机器跑一段视频二三十分钟很正常，
+# 等不到就报超时会让用户以为生成失败（任务其实还在跑）。
+# **默认值就是上限**——上限比默认小的话，默认值会被悄悄砍掉
+# （改 30 分钟时差点踩到：默认改 1800、上限还留着 900，实际还是等 15 分钟）
+_GENERATE_TIMEOUT_MAX = 1800
+_GENERATE_TIMEOUT_MIN = 30
+
+
+def _clamp_timeout(value, default=_GENERATE_TIMEOUT_MAX):
+    """把模型传的 timeout 夹进 [30, 1800]。
+
+    模型可以要求更短（它知道这个工作流很快，不想干等），但不许更长。
+    脏值（字符串、null、布尔）一律退回默认，别让一个参数把整轮对话卡死。
+    """
+    try:
+        seconds = int(value or default)
+    except (TypeError, ValueError):
+        seconds = default
+    return max(_GENERATE_TIMEOUT_MIN, min(seconds, _GENERATE_TIMEOUT_MAX))
+
+
+async def exec_generate(
+    args, request, timeout_default=_GENERATE_TIMEOUT_MAX, turn=None, on_progress=None
+):
     """跑一次工作流，返回 (ok, result)。result 里带 images / texts 供前端展示。
 
     turn 是本次对话的回合对象：提交后把 prompt_id 登记进去，
     前端点中断时才能定位到队列里这个任务；等待期间也靠它的 cancel 提前退出。
     on_progress 可选：队列位置 / 采样进度回调（同步或协程），用于前端进度条。
+
+    默认最多等 30 分钟（见 _GENERATE_TIMEOUT_MAX）。
     """
     import aiohttp
 
@@ -434,7 +459,7 @@ async def exec_generate(args, request, timeout_default=600, turn=None, on_progre
                     session,
                     origin,
                     prompt_id,
-                    timeout=max(30, min(seconds, 900)),
+                    timeout=_clamp_timeout(seconds, timeout_default),
                     cancel=turn["cancel"] if turn is not None else None,
                     on_progress=on_progress,
                 )
@@ -473,6 +498,9 @@ async def exec_generate(args, request, timeout_default=600, turn=None, on_progre
         "texts": texts,
         "ignored": ignored,
         "detail": detail,
+        # 任务 id：前端记进工具轨迹并落盘。刷新 / 断网后这一轮拿不到结果，
+        # 但下次打开会话还能拿它去 /prompts/{id} 把产物捞回来
+        "prompt_id": str(prompt_id),
     }
     # 实际用的种子回给模型：用户说「就用这个种子再跑一张」时有据可依，
     # 也让「这张是哪个种子出的」在对话里可追溯

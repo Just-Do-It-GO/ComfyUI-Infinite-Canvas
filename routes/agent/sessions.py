@@ -237,6 +237,11 @@ def _clean_trace(trace):
                 row["args"] = kept
         if step.get("error"):
             row["error"] = str(step.get("error"))[:200]
+        # 生成任务的 id：刷新 / 断网后这一轮拿不到结果，下次打开会话要拿它
+        # 去 /prompts/{id} 把产物捞回来。只认 ComfyUI 的 id 形态，别把脏数据存进去
+        prompt_id = str(step.get("promptId") or "").strip()[:64]
+        if prompt_id and re.fullmatch(r"[0-9a-zA-Z_-]+", prompt_id):
+            row["promptId"] = prompt_id
         cleaned.append(row)
     return cleaned
 

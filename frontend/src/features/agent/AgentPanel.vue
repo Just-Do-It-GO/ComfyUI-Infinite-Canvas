@@ -180,6 +180,8 @@ import { parseOps } from "./utils/legacyOps.js";
 // 工具执行（改画布 + 回传结果）和产物预览：子组件和这里共用同一套
 import { useAgentTools } from "./useAgentTools.js";
 import { chatStream, stopAgent } from "./api.js";
+// 断线后补产物：拿生成任务 id 回 ComfyUI 查结果
+import { fetchPromptResult } from "../canvas/api.js";
 import { processStatus, traceText } from "./utils/agentTools.js";
 import { preview, closePreview } from "./useAgentPreview.js";
 // 对话列表（含新建对话）：会话切换 / 改名 / 删除都收在子组件里
@@ -452,6 +454,8 @@ async function send(retry = false) {
   controller = new AbortController();
   setStreamController(controller);
   streaming.value = true;
+  // 用户点了「停止」：这一轮的生成是主动掐掉的，别再去 ComfyUI 补产物
+  let userStopped = false;
   try {
     const res = await chatStream(
       {
@@ -530,7 +534,18 @@ async function send(retry = false) {
           // 生成进度：队列位置 / 采样百分比（后端从 ComfyUI 的 /ws 转出来）。
           // 只更新占位卡，不写进正文；生成要几分钟，没有百分比用户会以为卡死
           if (obj.progress) {
-            const { id: _progressId, ...info } = obj.progress;
+            const { id: progressId, promptId, ...info } = obj.progress;
+            // 任务 id 一提交就能拿到（排队阶段就有）：记进过程条目并立刻存盘。
+            // 这一轮如果因为刷新 / 断网收不到 tool_done，下次打开会话靠它把产物捞回来
+            if (progressId && promptId) {
+              const step = reply.process.find(
+                (item) => item.kind === "tool" && item.id === progressId
+              );
+              if (step && step.promptId !== promptId) {
+                step.promptId = promptId;
+                flushMessages();
+              }
+            }
             if (!reply.generating) {
               reply.generating = { name: "generate", args: {} };
             }
@@ -571,6 +586,9 @@ async function send(retry = false) {
                 done.ok === false ? (done.cancelled ? "skipped" : "failed") : "done";
               step.error = done.error || "";
               step.text = done.ok === false ? "" : traceText(done.name, done.detail);
+              // 任务 id 落进过程条目：随消息一起存盘，刷新后靠它把产物补回来。
+              // 主动中断的不记——那个任务已经被掐掉了，没有产物可补
+              step.promptId = done.cancelled ? "" : done.promptId || "";
             }
             followStream();
           }
@@ -623,10 +641,18 @@ async function send(retry = false) {
     }
   } catch (err) {
     if (err.name === "AbortError") {
+      userStopped = true;
       reply.text = reply.text || "（已停止）";
     } else {
       reply.error = true;
-      reply.text = reply.text || err.message;
+      // 浏览器自己抛的 fetch 失败（network error / Failed to fetch / Load failed）
+      // 对用户没有信息量：断了就是断了，而且补产物成功后这行会一直留在消息里，
+      // 看着像还在出错。所以断线只说断线，带服务端文案的错误才保留原文（那才是线索）。
+      // 后面这句固定文案必须能被认出来——刷新之后没有任何内存状态可依赖，
+      // 补产物成功时只能靠它把正文换成「已取回」
+      const raw = String(err?.message || "").trim();
+      const offline = !raw || /network error|failed to fetch|load failed/i.test(raw);
+      reply.text = reply.text ? reply.text + DROP_TAIL : offline ? DROP_TAIL : `${raw}${DROP_TAIL}`;
     }
   } finally {
     // 流断了（用户停止 / 网络断开）：还挂着的条目收成「已跳过」，
@@ -647,6 +673,9 @@ async function send(retry = false) {
     if (reply.deniedSlots && reply.deniedSlots.length) rememberDeniedImages(reply.deniedSlots);
     // 回复落盘（含图片消息），会话列表同步更新
     flushMessages();
+    // 网络断了（不是用户主动停）：生成任务在 ComfyUI 那边还在跑，
+    // 拿过程条目里记的任务 id 接着问，跑完把产物补回这条消息
+    if (!userStopped) recoverLostResults();
   }
 }
 
@@ -729,6 +758,101 @@ function makeResult(payload) {
     // 实际提交的参数明细：落盘后点「明细」就能核对提示词 / 种子 / 比例
     detail: payload.detail || null,
   };
+}
+
+// ---------------------------------------------------------------- 断线后补产物
+// 生成任务的 id 在排队阶段就拿到了（后端 progress 帧里带回来），随消息落盘。
+// 刷新 / 断网时这一轮收不到 tool_done，前端只能把过程条目收成「已跳过」——
+// 但 ComfyUI 那边还在跑，跑完文件也照样落在 output 目录里。打开会话时拿这个 id
+// 回 /prompts/{id} 问一次，跑完了就把产物补回这条消息。
+const RECOVER_INTERVAL = 5000;
+// 认账 35 分钟：后端自己最多等 30 分钟（慢机器跑视频真的能跑这么久），
+// 比它再长一点，别在后端还在等的时候前端先放弃了。
+// 再久多半是 ComfyUI 重启过、/history 里已经没有这条记录，一直问没有意义
+const RECOVER_DEADLINE = 35 * 60 * 1000;
+// 正在补的 promptId：面板收起再打开会重新扫一遍，靠它避免同一个任务起两个轮询
+const recovering = new Set();
+// 面板卸载（收起）后停掉轮询：消息状态在模块级，但继续轮询只会白跑请求
+let panelAlive = true;
+// 断线时追加在正文末尾的说明（固定文案，见 send 的 catch）。
+// 补产物成功后把它换成「已取回」，红色错误态一并收掉
+const DROP_TAIL = "（连接中断，正在尝试取回生成结果）";
+const DROP_TAIL_OK = "（连接中断，生成结果已取回）";
+
+/** 找所有「有任务 id 但没收到结果」的过程条目，挂上补产物轮询 */
+function recoverLostResults() {
+  for (const msg of messages.value) {
+    if (msg.role !== "assistant" || !Array.isArray(msg.process)) continue;
+    for (const step of msg.process) {
+      if (step.kind !== "tool" || !step.promptId) continue;
+      // done 的说明结果已经拿到了；failed 是工作流自己报的错，重查也是同样的错。
+      // 只有「还在跑」和「断线被收成已跳过」这两种才有补的价值
+      if (step.state !== "running" && step.state !== "skipped") continue;
+      if (recovering.has(step.promptId)) continue;
+      recoverPrompt(msg, step);
+    }
+  }
+}
+
+function recoverPrompt(msg, step) {
+  const id = step.promptId;
+  const deadline = Date.now() + RECOVER_DEADLINE;
+  recovering.add(id);
+  // 先回到「进行中」：这一轮其实还在 ComfyUI 队列里跑，
+  // 挂着「已跳过 / network error」会让用户以为彻底没救了
+  step.state = "running";
+  step.error = "";
+
+  const tick = async () => {
+    if (!panelAlive || !recovering.has(id)) return;
+    let data = null;
+    try {
+      data = await fetchPromptResult(id);
+    } catch {
+      // 后端暂时连不上（重启中 / 网络抖动）：当「还没结束」，下个周期再问
+      data = null;
+    }
+    if (data && data.status === "done") {
+      recovering.delete(id);
+      const res = makeResult({
+        workflow: step.args?.workflow || "",
+        images: data.images || [],
+        texts: data.texts || [],
+      });
+      // 一个产物都没有（工作流只往目录里写了文件）：别往对话里塞一张空卡
+      if (res.items.length || res.texts.length) {
+        msg.results = msg.results || [];
+        msg.results.push(res);
+      }
+      step.state = "done";
+      step.text = `${res.label || "工作流"} · ${res.items.length} 个产物 · 断线后取回`;
+      // 正文那句「正在尝试取回」换掉，红色错误态收掉：东西已经拿回来了
+      if (msg.text && msg.text.includes(DROP_TAIL)) {
+        msg.text = msg.text.split(DROP_TAIL).join(DROP_TAIL_OK);
+        msg.error = false;
+      }
+      // 立刻存盘：产物已经从「丢失」变成「在消息里」了，别等下一次发消息才落
+      flushMessages();
+      followStream();
+      return;
+    }
+    if (data && data.status === "error") {
+      recovering.delete(id);
+      step.state = "failed";
+      step.error = data.error || "生成失败";
+      flushMessages();
+      return;
+    }
+    if (Date.now() > deadline) {
+      recovering.delete(id);
+      step.state = "skipped";
+      step.error = "断线后没能取回产物（ComfyUI 可能已重启，任务记录没了）";
+      flushMessages();
+      return;
+    }
+    setTimeout(tick, RECOVER_INTERVAL);
+  };
+  tick();
 }
 
 function stopStream() {
@@ -870,12 +994,17 @@ onMounted(() => {
         scrollToEnd();
         observeMessageHeights();
       });
+      // 收起面板会卸载组件，补产物的轮询也跟着停了：重开时接着补
+      recoverLostResults();
       return;
     }
     // 刷新后接着上次会话：loadSessions 已经把 currentId 填好了，这里必须强制拉一次消息，
     // 否则 switchSession 会认为「就是当前会话」直接返回，面板永远是空的
     // 必须等历史消息真正拉回来再滚，否则 nextTick 时列表还是空的，滚了个寂寞
     if (currentId.value) await switchSession(currentId.value, true);
+    // 刷新前那一轮如果还在排队 / 运行，消息里只留下「已跳过」和任务 id：
+    // 拿 id 回后端问一次，跑完了把产物补回这条消息
+    recoverLostResults();
     nextTick(() => {
       scrollToEnd();
       // 滚完之后还要等图片 / 视频加载出真实高度，交给常驻观察器继续贴底
@@ -884,7 +1013,13 @@ onMounted(() => {
   });
 });
 
+// 切到别的会话：那条会话里可能也有断线掉的生成任务
+watch(currentId, () => {
+  nextTick(recoverLostResults);
+});
+
 onBeforeUnmount(() => {
+  panelAlive = false;
   window.removeEventListener("keydown", onEsc, true);
   bodyObserver?.disconnect();
   bodyObserver = null;

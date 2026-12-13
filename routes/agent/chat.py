@@ -58,6 +58,16 @@ async def _keepalive(resp, stop):
             return
 
 
+def _client_gone(request):
+    """客户端是不是已经走了（刷新 / 关页面 / 关掉对话面板）。
+
+    客户端断开后 aiohttp 会把 request.transport 置成 None（BaseProtocol.connection_lost），
+    而心跳每 15 秒写一次，断开后立刻就能探到，所以这个判断在工具跑完之后是准的。
+    取不到 transport 属性时按「没断」处理：宁可多跑一轮，也别在正常请求上误判成断开。
+    """
+    return getattr(request, "transport", "unknown") is None
+
+
 # 上游不支持 stream_options 的（400 报 unknown field）记在这里，之后不再带这个参数。
 # 键是 base_url，一个进程里试一次就够
 _NO_STREAM_USAGE = set()
@@ -479,6 +489,14 @@ async def agent_chat(request):
             # 让模型把进展讲完再结束。不加这一轮的话，循环走完直接 write_eof，
             # 界面上就是画布被改了、对话却说半句就断了
             for _round in range(rounds + 1):
+                # 客户端断开（刷新 / 关页面）后没人收结果了：别再调模型、别再跑新工具。
+                # 已经提交给 ComfyUI 的任务不受影响——等待在工具内部（_wait_outputs），
+                # 产物由前端回来时轮询 /prompts/{id} 取回来。不加这道判断的话，工具
+                # 跑完还会接着调模型（模型若又发 tool_calls 就是连着好几轮），
+                # token 白烧，画布还可能在你不知情的情况下被继续改
+                if _client_gone(request):
+                    print("[Infinite-Canvas] 客户端已断开，提前结束本轮", flush=True)
+                    break
                 final_round = _round >= rounds
                 if final_round:
                     # 先给用户一句明话：不然模型只说「还有没做完的」，用户会以为它偷懒，
@@ -833,10 +851,15 @@ async def agent_chat(request):
                         # 进度帧：ComfyUI 的 /ws 采样进度 + 队列位置，前端按它画进度条。
                         # 生成可能跑几分钟，只有「正在跑」没有百分比，用户会以为卡死
                         async def push_progress(info):
+                            frame = {"id": call_id, **(info or {})}
+                            # 任务 id：一提交就带回来（exec_generate 把它登记在 turn 上）。
+                            # 前端收到就落进过程条目并立刻存盘——用户这时刷新 / 断网，
+                            # 下次打开会话还能拿它回 /prompts/{id} 把产物捞回来
+                            prompt_id = str((turn or {}).get("prompt_id") or "")
+                            if prompt_id:
+                                frame["promptId"] = prompt_id
                             try:
-                                await resp.write(
-                                    sse({"progress": {"id": call_id, **(info or {})}})
-                                )
+                                await resp.write(sse({"progress": frame}))
                             except Exception:
                                 # 连接断了：exec_generate 那边的 /history 轮询会照常收尾
                                 pass
@@ -926,6 +949,9 @@ async def agent_chat(request):
                                             else ""
                                         ),
                                         "cancelled": bool(payload.get("cancelled")),
+                                        # 任务 id：前端存进工具轨迹，刷新页面后靠它
+                                        # 回 /prompts/{id} 把产物补回来
+                                        "promptId": payload.get("prompt_id") or "",
                                     }
                                 }
                             )
@@ -1121,5 +1147,9 @@ async def agent_chat(request):
             pass
     finally:
         _agent_tools.end_turn(turn)
-    await resp.write_eof()
+    try:
+        await resp.write_eof()
+    except Exception:
+        # 客户端已经断开：EOF 写不出去是正常现象，别让它变成一条 500 刷日志
+        pass
     return resp

@@ -16,6 +16,7 @@
 
 import asyncio
 import importlib
+import inspect
 import json
 import os
 import re
@@ -343,6 +344,46 @@ class AgentToolTests(unittest.TestCase):
         self.assertIn("成功", note)
         self.assertIn("delete_node(nodeTitle=X)→失败", note)
 
+    def test_generate_timeout_default_and_clamp(self):
+        """默认等待 30 分钟，模型可以要更短、不许更长。
+
+        这条是有来历的：默认值改成 1800 的时候上限还留着 900，
+        min(1800, 900) 把默认值悄悄砍回 15 分钟——界面上看不出任何异常，
+        只是「设了半小时，15 分钟就报超时」。默认值和上限必须一致。
+        """
+        gen = agent_tool_generate
+        self.assertEqual(gen._GENERATE_TIMEOUT_MAX, 1800)
+        self.assertEqual(gen._GENERATE_TIMEOUT_MIN, 30)
+        # 不传 / 传脏值 → 默认（就是上限）
+        for bad in (None, "", "abc", 0, False):
+            self.assertEqual(gen._clamp_timeout(bad), 1800)
+        # 更短的值照办，太长 / 太短夹到边界
+        self.assertEqual(gen._clamp_timeout(180), 180)
+        self.assertEqual(gen._clamp_timeout("180"), 180)
+        self.assertEqual(gen._clamp_timeout(99999), 1800)
+        self.assertEqual(gen._clamp_timeout(1), 30)
+
+    def test_trace_keeps_prompt_id(self):
+        """生成任务的 id 要穿过轨迹清洗。
+
+        刷新 / 断网时这一轮收不到结果，前端只能把过程条目收成「已跳过」；
+        下次打开会话全靠这个 id 回 /prompts/{id} 把产物捞回来。形态不对的
+        （带空格 / 中文 / 超长）一律不存，免得前端拿去请求一个非法 id。
+        """
+        cleaned = route_sessions._clean_trace(
+            [
+                {"name": "generate", "state": "skipped", "promptId": "abc-123_X"},
+                {"name": "generate", "state": "done", "promptId": "有 空格"},
+                {"name": "generate", "state": "done", "promptId": "x" * 80},
+                {"name": "generate", "state": "done"},
+            ]
+        )
+        self.assertEqual(cleaned[0]["promptId"], "abc-123_X")
+        self.assertNotIn("promptId", cleaned[1])
+        # 超长的截到 64 位：ComfyUI 的 id 是 uuid 形态，64 位足够
+        self.assertEqual(len(cleaned[2]["promptId"]), 64)
+        self.assertNotIn("promptId", cleaned[3])
+
     def test_cap_detail(self):
         capped = route_chat._cap_detail({"items": list(range(100)), "text": "x" * 400})
         self.assertEqual(len(capped["items"]), 40)
@@ -516,6 +557,7 @@ class SessionTests(unittest.TestCase):
                                 "state": "done",
                                 "args": {"workflow": "W", "nested": {"x": 1}},
                                 "error": "",
+                                "promptId": "pid-1",
                             }
                         ],
                     }
@@ -526,6 +568,8 @@ class SessionTests(unittest.TestCase):
         entry = saved["messages"][0]
         self.assertNotIn("uid", entry)
         self.assertEqual(entry["trace"][0]["args"], {"workflow": "W"})
+        # 任务 id 要真的存进会话文件：刷新后补产物全靠它
+        self.assertEqual(entry["trace"][0]["promptId"], "pid-1")
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(agent_sessions._list_sessions()[0]["revision"], 1)
 
@@ -749,6 +793,38 @@ class TurnTests(unittest.TestCase):
             self.assertIsNone(agent_tools.turn_for("c1"))
 
         asyncio.run(case())
+
+
+class ClientGoneTests(unittest.TestCase):
+    """客户端断开检测：刷新 / 关页面之后不该再调模型、再跑新工具"""
+
+    def test_transport_none_means_gone(self):
+        # aiohttp 在 connection_lost 里把 request.transport 置成 None
+        self.assertTrue(route_chat._client_gone(types.SimpleNamespace(transport=None)))
+
+    def test_live_transport_means_alive(self):
+        self.assertFalse(route_chat._client_gone(types.SimpleNamespace(transport=object())))
+
+    def test_missing_transport_is_not_gone(self):
+        # 老版本 aiohttp / 测试替身没有 transport 属性：按「没断」处理。
+        # 反过来的话正常请求会被误判成断开，整轮什么都不做
+        self.assertFalse(route_chat._client_gone(object()))
+
+    def test_loop_checks_client_before_calling_model(self):
+        """检测必须挂在每轮开头、且在调模型之前。
+
+        挂在工具执行之后等于白跑一轮模型；挂在 session.post 之后更是完全没用。
+        这段逻辑在 handler 里没法直接单测，所以用源码位置钉住。
+        """
+        src = inspect.getsource(route_chat.agent_chat)
+        loop = src.index("for _round in range(rounds + 1):")
+        head = src[loop:]
+        self.assertIn("_client_gone(request)", head)
+        self.assertLess(
+            head.index("_client_gone(request)"),
+            head.index("session.post"),
+            "断连检测必须在调模型之前",
+        )
 
 
 if __name__ == "__main__":

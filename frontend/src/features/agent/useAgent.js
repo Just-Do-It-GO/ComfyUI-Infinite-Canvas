@@ -92,6 +92,9 @@ export function traceFromProcess(process) {
       state: item.state || "",
       args: compactArgs(item.args),
       error: item.error || "",
+      // 生成任务的 id：刷新 / 断网后这一轮拿不到 tool_done，产物就「丢」了。
+      // 存下来，下次打开会话靠它回 /prompts/{id} 把产物补回来（见 AgentPanel）
+      ...(item.promptId ? { promptId: item.promptId } : {}),
     }));
 }
 
@@ -104,9 +107,18 @@ export function processFromTrace(trace) {
       id: `trace-${index}`,
       name: step.name,
       args: step.args || {},
+      // 落盘时还停在「进行中」= 那一轮被打断了（刷新 / 断网），工具根本没来得及
+      // 回报结果，不能算完成。收成「已跳过」；带着任务 id 的那种还能靠 id 把产物补回来
       state:
-        step.state === "failed" ? "failed" : step.state === "skipped" ? "skipped" : "done",
+        step.state === "failed"
+          ? "failed"
+          : step.state === "skipped" || step.state === "running"
+            ? "skipped"
+            : "done",
       error: step.error || "",
+      // 任务 id 跟着回来：状态是「已跳过 / 失败」但 id 还在的，说明这一轮是
+      // 断线掉的，ComfyUI 那边可能已经跑完，产物还能取回来
+      promptId: step.promptId || "",
       text: "",
     }));
 }
@@ -544,6 +556,13 @@ export async function switchSession(id, force = false) {
       };
       // 工具轨迹还原成过程流：刷新后仍能看到上一轮做过哪些操作
       if (m.trace && m.trace.length) msg.process = processFromTrace(m.trace);
+      // 老版本断线时把浏览器原文「network error」拼进了正文，补产物成功后那行会一直
+      // 留着，看着像还在出错。读回来时收掉这个前缀，只留后面「连接中断…」那句。
+      // 只认句首 + 紧跟括号的形态，模型自己说的内容一个字不动
+      msg.text = msg.text.replace(
+        /^\s*(?:network error|failed to fetch|load failed)\s*(?=（)/i,
+        ""
+      );
       // 生成产物只存了 refs，这里重新拼出 /view 地址
       if (m.results && m.results.length) msg.results = resultsFromRefs(m.results);
       // 附件只存了引用 / 正文，原样带回来（缩略图 / 文件名 / 行数体积都靠它渲染）
@@ -688,7 +707,10 @@ export async function flushMessages() {
           m.text ||
           (m.images && m.images.length) ||
           (m.files && m.files.length) ||
-          (m.results && m.results.length)
+          (m.results && m.results.length) ||
+          // 刚提交生成、还没等到结果的消息：正文是空的，但过程条目里已经有任务 id。
+          // 这条必须留住——刷新 / 断网后全靠它把产物捞回来，丢掉就真找不回了
+          (m.process || []).some((item) => item && item.promptId)
       )
       .map((m) => {
         // 老消息 / 刚产生的消息都没有 uid：落盘前补一个，下次保存时按它合并

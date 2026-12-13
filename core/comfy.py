@@ -73,6 +73,7 @@ async def _wait_outputs(session, origin, prompt_id, timeout=180, cancel=None, on
     让前端知道任务是在排队还是已经开跑（采样百分比由 /ws 那条通道给）。
     """
     deadline = time.time() + timeout
+    started = time.time()
     next_probe = 0.0
     last_label = None
     while time.time() < deadline:
@@ -111,7 +112,10 @@ async def _wait_outputs(session, origin, prompt_id, timeout=180, cancel=None, on
             except Exception:
                 # 进度是锦上添花，探不到就继续等结果
                 pass
-        await asyncio.sleep(0.4)
+        # 轮询间隔：前 30 秒贴着 0.4 秒问（短任务要秒出结果），之后放宽到 1.5 秒。
+        # 视频类任务可能等半小时，一直 0.4 秒就是几千次 /history，白刷日志
+        elapsed = time.time() - started
+        await asyncio.sleep(0.4 if elapsed < 30 else 1.5)
     return {"status": "running"}
 
 

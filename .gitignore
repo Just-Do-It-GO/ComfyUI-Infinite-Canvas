@@ -20,6 +20,7 @@ prompts.json
 
 # 工作区开发笔记（AI 助手协作记忆，与运行时无关）
 .ai-notes/
+.workbuddy-ai/
 
 # 调试时的临时查看文件（截图 / 缩略图），不属于插件
 .tmp-view/
