@@ -112,7 +112,7 @@
             <em>↑↓ 选择 · 回车确认</em>
           </div>
           <!-- 列表自己滚，头部不跟着走 -->
-          <div class="ap-skill-list">
+          <div ref="skillListEl" class="ap-skill-list">
             <div
               v-for="(s, i) in skills"
               :key="s.id"
@@ -408,7 +408,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import {
   currentModel,
   currentProvider,
@@ -858,11 +858,30 @@ function openSettings() {
 const skillMenuOpen = ref(false);
 const skillIndex = ref(0);
 const currentSkillItem = computed(() => skillById(currentSkill.value));
+// 列表容器：↑↓ 换选项时要把选中那条滚进视野。技能一多，光换高亮不滚，
+// 用户根本不知道现在选的是哪一个
+const skillListEl = ref(null);
+
+/** 把当前选中项滚进列表可视区。只在真的出界时才动，已在视野里就不碰——
+ *  否则每按一下都微调一次 scrollTop，看着像列表在抖 */
+function scrollSkillIntoView() {
+  const list = skillListEl.value;
+  const el = list?.children?.[skillIndex.value];
+  if (!list || !el) return;
+  const box = list.getBoundingClientRect();
+  const item = el.getBoundingClientRect();
+  // 4px 余量：贴着边缘时留条缝，看得出上面 / 下面还有内容
+  if (item.top < box.top) list.scrollTop += item.top - box.top - 4;
+  else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + 4;
+}
 
 function openSkillMenu() {
   const at = skills.value.findIndex((item) => item.id === currentSkill.value);
   skillIndex.value = Math.max(0, at);
   skillMenuOpen.value = true;
+  // 面板是 v-if 现挂的，DOM 还没出来：等一帧再滚，
+  // 否则技能多的时候打开面板看不到「使用中」那一条
+  nextTick(scrollSkillIntoView);
 }
 
 function toggleSkillMenu() {
@@ -945,6 +964,8 @@ function onKeydown(event) {
       if (total) {
         const step = event.key === "ArrowDown" ? 1 : -1;
         skillIndex.value = (skillIndex.value + step + total) % total;
+        // 高亮换了就得让那一条可见，否则选到列表外面去了还不知道
+        nextTick(scrollSkillIntoView);
       }
       return;
     }
