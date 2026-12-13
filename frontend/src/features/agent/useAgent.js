@@ -95,6 +95,8 @@ export function traceFromProcess(process) {
       // 生成任务的 id：刷新 / 断网后这一轮拿不到 tool_done，产物就「丢」了。
       // 存下来，下次打开会话靠它回 /prompts/{id} 把产物补回来（见 AgentPanel）
       ...(item.promptId ? { promptId: item.promptId } : {}),
+      // 提交时的参数明细：断线补回的产物也要能点开「明细」核对提示词 / 种子
+      ...(item.detail ? { detail: item.detail } : {}),
     }));
 }
 
@@ -119,6 +121,8 @@ export function processFromTrace(trace) {
       // 任务 id 跟着回来：状态是「已跳过 / 失败」但 id 还在的，说明这一轮是
       // 断线掉的，ComfyUI 那边可能已经跑完，产物还能取回来
       promptId: step.promptId || "",
+      // 明细跟着回来：补产物时拿它建结果卡，否则「明细」按钮整块消失
+      detail: step.detail || null,
       text: "",
     }));
 }

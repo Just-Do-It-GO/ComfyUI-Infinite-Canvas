@@ -855,9 +855,16 @@ async def agent_chat(request):
                             # 任务 id：一提交就带回来（exec_generate 把它登记在 turn 上）。
                             # 前端收到就落进过程条目并立刻存盘——用户这时刷新 / 断网，
                             # 下次打开会话还能拿它回 /prompts/{id} 把产物捞回来
-                            prompt_id = str((turn or {}).get("prompt_id") or "")
+                            turn_state = turn or {}
+                            prompt_id = str(turn_state.get("prompt_id") or "")
                             if prompt_id:
                                 frame["promptId"] = prompt_id
+                                # 明细只带第一帧：几 KB 的参数表，每次进度都带一遍
+                                # 纯属浪费。断线补产物时前端就靠这一份把「明细」补回来
+                                detail = turn_state.get("prompt_detail")
+                                if detail and not turn_state.get("prompt_detail_sent"):
+                                    frame["detail"] = detail
+                                    turn_state["prompt_detail_sent"] = True
                             try:
                                 await resp.write(sse({"progress": frame}))
                             except Exception:

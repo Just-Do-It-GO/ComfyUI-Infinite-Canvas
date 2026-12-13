@@ -573,6 +573,66 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(saved["revision"], 1)
         self.assertEqual(agent_sessions._list_sessions()[0]["revision"], 1)
 
+    def test_trace_keeps_detail_for_recovered_results(self):
+        """断线补回的产物也要能点「明细」：明细必须跟着轨迹一起落盘"""
+        detail = {
+            "params": [
+                {
+                    "node": "3",
+                    "key": "text",
+                    "label": "提示词",
+                    "type": "text",
+                    "value": "雪山上的雪豹",
+                },
+                {"node": "7", "key": "seed", "label": "种子", "type": "number", "value": 12345},
+            ],
+            "ignored": ["wh_ratio"],
+        }
+        self.save(
+            {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "text": "ok",
+                        "trace": [
+                            {
+                                "name": "generate",
+                                "state": "skipped",
+                                "promptId": "pid-2",
+                                "detail": detail,
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+        saved = agent_sessions._load_session(self.sid)
+        row = saved["messages"][0]["trace"][0]
+        self.assertEqual(row["detail"]["params"][1]["value"], 12345)
+        self.assertEqual(row["detail"]["ignored"], ["wh_ratio"])
+
+        # 脏明细（缺 node / key 的行）清洗后什么都不剩：整条丢掉，
+        # 别让前端拿到半截数据把明细表渲染错
+        self.save(
+            {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "text": "ok",
+                        "trace": [
+                            {
+                                "name": "generate",
+                                "state": "skipped",
+                                "detail": {"params": [{"label": "没有 key"}]},
+                            }
+                        ],
+                    }
+                ]
+            }
+        )
+        saved = agent_sessions._load_session(self.sid)
+        self.assertNotIn("detail", saved["messages"][0]["trace"][0])
+
     def test_partial_update_does_not_touch_messages(self):
         self.save({"messages": [message("u-a", "A", ts=1)]})
         self.save({"name": "改名"})

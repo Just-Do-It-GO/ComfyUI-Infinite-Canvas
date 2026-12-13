@@ -242,6 +242,11 @@ def _clean_trace(trace):
         prompt_id = str(step.get("promptId") or "").strip()[:64]
         if prompt_id and re.fullmatch(r"[0-9a-zA-Z_-]+", prompt_id):
             row["promptId"] = prompt_id
+        # 提交时的参数明细：断线补回的产物也要能点开「明细」。结构跟结果卡里的
+        # 那份一样，走同一套清洗（截断长提示词、丢掉不合法的行）
+        detail = _clean_detail(step.get("detail"))
+        if detail:
+            row["detail"] = detail
         cleaned.append(row)
     return cleaned
 

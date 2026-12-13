@@ -440,6 +440,10 @@ async def exec_generate(
             # 登记给「中断」用：前端只知道画布，不知道 prompt_id
             if turn is not None:
                 turn["prompt_id"] = str(prompt_id)
+                # 参数明细在提交前就算好了：挂到回合上，让第一帧进度一起带出去。
+                # 前端收到就落盘——用户这时候刷新，下次打开会话补回产物时
+                # 还能点「明细」核对提示词 / 种子，而不是只剩一张图
+                turn["prompt_detail"] = detail
             # 刚提交先报一次队列位置；随后由 WebSocket 推进采样百分比
             await _emit_queue_position(session, origin, prompt_id, on_progress)
             progress_task = asyncio.create_task(
@@ -469,6 +473,7 @@ async def exec_generate(
                     await asyncio.gather(progress_task, return_exceptions=True)
                 if turn is not None:
                     turn["prompt_id"] = ""
+                    turn["prompt_detail"] = None
     except aiohttp.ClientError as exc:
         return False, {"error": f"连接 ComfyUI 失败: {exc}"}
 

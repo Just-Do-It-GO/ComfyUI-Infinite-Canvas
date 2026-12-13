@@ -534,16 +534,31 @@ async function send(retry = false) {
           // 生成进度：队列位置 / 采样百分比（后端从 ComfyUI 的 /ws 转出来）。
           // 只更新占位卡，不写进正文；生成要几分钟，没有百分比用户会以为卡死
           if (obj.progress) {
-            const { id: progressId, promptId, ...info } = obj.progress;
+            const {
+              id: progressId,
+              promptId,
+              detail: progressDetail,
+              ...info
+            } = obj.progress;
             // 任务 id 一提交就能拿到（排队阶段就有）：记进过程条目并立刻存盘。
             // 这一轮如果因为刷新 / 断网收不到 tool_done，下次打开会话靠它把产物捞回来
-            if (progressId && promptId) {
+            if (progressId) {
               const step = reply.process.find(
                 (item) => item.kind === "tool" && item.id === progressId
               );
-              if (step && step.promptId !== promptId) {
-                step.promptId = promptId;
-                flushMessages();
+              if (step) {
+                let dirty = false;
+                if (promptId && step.promptId !== promptId) {
+                  step.promptId = promptId;
+                  dirty = true;
+                }
+                // 参数明细跟第一帧一起下来（后端只发一次）：断线补回产物时
+                // 靠它把「明细」按钮补出来，否则只剩一张图、参数全丢
+                if (progressDetail && !step.detail) {
+                  step.detail = progressDetail;
+                  dirty = true;
+                }
+                if (dirty) flushMessages();
               }
             }
             if (!reply.generating) {
@@ -818,6 +833,9 @@ function recoverPrompt(msg, step) {
         workflow: step.args?.workflow || "",
         images: data.images || [],
         texts: data.texts || [],
+        // 明细在提交那一帧就落盘了（后端跟着第一次进度一起发）：
+        // 补回来的产物照样能点开核对提示词 / 种子，而不是只剩一张图
+        detail: step.detail || null,
       });
       // 一个产物都没有（工作流只往目录里写了文件）：别往对话里塞一张空卡
       if (res.items.length || res.texts.length) {
