@@ -1,38 +1,5 @@
 <template>
   <div class="tabbar-row">
-    <!-- Agent 入口：挂在工具栏右侧。绝对定位是为了不影响工具栏本身的居中 -->
-    <div class="agent-slot">
-      <button
-        class="agent-fab"
-        type="button"
-        :class="{ 'is-active': agentOpen }"
-        title="AI 助手（对话操作画布）"
-        aria-label="AI 助手"
-        @click="emit('agent')"
-      >
-        <svg class="agent-bot" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-          <!-- 天线：轻微左右摆动 -->
-          <g class="agent-antenna">
-            <path d="M12 4.4V2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            <circle cx="12" cy="1.9" r="1.1" fill="currentColor" />
-          </g>
-          <rect x="3" y="6.4" width="18" height="12.6" rx="3.4" fill="none" stroke="currentColor" stroke-width="1.6" />
-          <!-- 眼睛：呼吸式眨合 -->
-          <circle class="agent-eye" cx="9" cy="12.4" r="1.5" fill="currentColor" />
-          <circle class="agent-eye agent-eye--r" cx="15" cy="12.4" r="1.5" fill="currentColor" />
-          <!-- 两侧耳朵：随呼吸同步缩放 -->
-          <path
-            class="agent-ear"
-            d="M1.8 10.4v3.2M22.2 10.4v3.2"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            stroke-linecap="round"
-          />
-        </svg>
-      </button>
-    </div>
-
     <div class="canvas-tabbar">
       <button
         class="tb-btn tb-btn--primary"
@@ -160,6 +127,39 @@
         </svg>
       </button>
     </div>
+
+    <!-- Agent 入口：紧挨工具栏右侧，和它一起被居中 -->
+    <div class="agent-slot">
+      <button
+        class="agent-fab"
+        type="button"
+        :class="{ 'is-active': agentOpen }"
+        title="AI 助手（对话操作画布）"
+        aria-label="AI 助手"
+        @click="emit('agent')"
+      >
+        <svg class="agent-bot" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <!-- 天线：轻微左右摆动 -->
+          <g class="agent-antenna">
+            <path d="M12 4.4V2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <circle cx="12" cy="1.9" r="1.1" fill="currentColor" />
+          </g>
+          <rect x="3" y="6.4" width="18" height="12.6" rx="3.4" fill="none" stroke="currentColor" stroke-width="1.6" />
+          <!-- 眼睛：呼吸式眨合 -->
+          <circle class="agent-eye" cx="9" cy="12.4" r="1.5" fill="currentColor" />
+          <circle class="agent-eye agent-eye--r" cx="15" cy="12.4" r="1.5" fill="currentColor" />
+          <!-- 两侧耳朵：随呼吸同步缩放 -->
+          <path
+            class="agent-ear"
+            d="M1.8 10.4v3.2M22.2 10.4v3.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -177,8 +177,9 @@ const keyword = ref("");
 </script>
 
 <style scoped>
-/* 工具栏在底部居中；Agent 入口挂在它左侧，用绝对定位挂出去，
-   这样按钮不占布局宽度，工具栏本身仍然严格居中 */
+/* 工具栏 + Agent 入口整组在底部居中。
+   Agent 入口以前是绝对定位挂在工具栏外侧的，那样「工具栏自己」是居中的，
+   但两块加起来明显偏右——现在它是普通子元素，和工具栏一起被这层居中 */
 .tabbar-row {
   position: absolute;
   left: 50%;
@@ -192,11 +193,8 @@ const keyword = ref("");
 }
 
 .agent-slot {
-  position: absolute;
-  /* 挂在工具栏右边 8px 处，垂直居中 */
-  left: calc(100% + 8px);
-  top: 50%;
-  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
 }
 
 .canvas-tabbar {

@@ -25,10 +25,10 @@
         @load="onAfterLoad"
       />
     </div>
-    <span class="cmp-tag is-left" :style="tagStyle('left')">
+    <span class="cmp-tag is-left">
       上游<em v-if="beforeSize" class="cmp-res">{{ sizeText(beforeSize) }}</em>
     </span>
-    <span class="cmp-tag is-right" :style="tagStyle('right')">
+    <span class="cmp-tag is-right">
       当前<em v-if="afterSize" class="cmp-res">{{ sizeText(afterSize) }}</em>
     </span>
     <div v-if="mode === 'split'" class="cmp-line" :style="{ left: splitX }">
@@ -269,16 +269,6 @@ const splitX = computed(() => {
   if (!f) return `${pos.value}%`;
   return `${frameLeft.value + (pos.value / 100) * f.w}px`;
 });
-
-// 标签贴到内容框的角上，不跟着预览区跑到黑边里
-function tagStyle(side) {
-  const f = frame.value;
-  const stage = stageSize.value;
-  if (!f || !stage.w) return {};
-  const left = (stage.w - f.w) / 2;
-  const right = stage.w - left - f.w;
-  return side === "left" ? { left: `${left + 8}px` } : { right: `${right + 8}px` };
-}
 
 function syncStageSize() {
   if (!stageEl.value) return;
@@ -525,6 +515,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   background: #0c0c10;
   cursor: ew-resize;
   touch-action: none;
+  /* 下面按预览区宽度决定模式切换放哪一行：窄面板时标签会占到中间 */
+  container-type: inline-size;
 }
 
 .cmp-image.is-overlay {
@@ -560,6 +552,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   align-items: center;
   gap: 6px;
   padding: 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.55);
   color: #e6e6e6;
@@ -575,6 +568,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   opacity: 0.62;
 }
 
+/* 上游 / 当前两个标签：钉在预览面板的最左、最右，不跟着图片内容框走。
+   竖图两侧留黑边时，标签贴着图跑会挤到中间和模式切换撞在一起，
+   而且换一张比例不同的图位置就变——固定贴边才稳定 */
 .cmp-tag.is-left {
   left: 10px;
 }
@@ -672,18 +668,23 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 }
 
 /* ---------------- 图片对比模式切换 ---------------- */
+/* 居中用 left/right + 自动外边距，不用 left:50% + translateX：
+   后者在窄面板下可用宽度只剩一半，按钮文字会被挤成两行 */
 .cmp-modes {
   position: absolute;
   top: 10px;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 20;
   display: flex;
   gap: 2px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  margin: 0 auto;
   padding: 2px;
   border: 1px solid var(--c-line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--c-surface) 92%, transparent);
-  transform: translateX(-50%);
 }
 
 .cmp-mode {
@@ -694,6 +695,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   color: var(--c-muted);
   font-size: 11px;
   line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -717,18 +719,21 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
 .cmp-opacity {
   position: absolute;
   top: 44px;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  margin: 0 auto;
   padding: 5px 10px;
   border: 1px solid var(--c-line);
   border-radius: 8px;
   background: color-mix(in srgb, var(--c-surface) 92%, transparent);
   color: var(--c-text);
   font-size: 11px;
-  transform: translateX(-50%);
 }
 
 .cmp-opacity input {
@@ -742,6 +747,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown, true));
   color: var(--c-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+/* 窄面板（约 430px 以下）：两个标签贴着两边之后，中间那一排会被压住。
+   这时把模式切换挪到第二行，标签保住顶行——分辨率是这里最该看清的东西，
+   不能被按钮挤掉 */
+@container (max-width: 430px) {
+  .cmp-modes {
+    top: 40px;
+  }
+
+  .cmp-opacity {
+    top: 74px;
+  }
 }
 
 /* ---------------- 视频对比进度条 ---------------- */

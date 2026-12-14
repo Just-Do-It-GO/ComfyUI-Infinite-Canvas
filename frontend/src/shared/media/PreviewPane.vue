@@ -1217,6 +1217,12 @@ defineExpose({
   border-color: var(--c-accent);
 }
 
+/* 全屏时右上角多了退出按钮：对比的「当前」标签往左让开，别被圆按钮压住。
+   对比视图的标签是钉在面板最右的，正好和这个按钮同一个角 */
+.preview-stage.is-fullscreen :deep(.cmp-tag.is-right) {
+  right: 58px;
+}
+
 /* 底部悬浮素材条 */
 .preview-strip {
   position: absolute;
