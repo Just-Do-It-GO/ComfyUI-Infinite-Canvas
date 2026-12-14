@@ -112,28 +112,37 @@
     <div class="canvas-menu" @click.stop>
       <Transition name="cm-fade">
         <div v-if="menuOpen" class="cm-pop">
-          <button class="cm-item" type="button" @click="switchTheme">
-            <svg v-if="isLight" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <path
-                d="M20.5 15.2A8.5 8.5 0 0 1 8.8 3.5a8.5 8.5 0 1 0 11.7 11.7z"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6" />
-              <path
-                d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.6"
-                stroke-linecap="round"
-              />
-            </svg>
-            <span>{{ isLight ? "暗色模式" : "亮色模式" }}</span>
-          </button>
+          <!-- 主题十选一：以前是「暗色模式」开关，主题变多之后开关表达不了，
+               改成「标签 + 网格按钮」。按钮由 themes 数组 v-for 渲染，
+               往 useTheme.js 的 THEMES 里加一项这里会自动多一格 -->
+          <div class="cm-item cm-theme">
+            <span class="cm-theme-label">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path
+                  d="M12 3.2a8.8 8.8 0 1 0 0 17.6 8.8 8.8 0 0 0 0-17.6z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                />
+                <path d="M12 3.2v17.6" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M12 3.2a8.8 8.8 0 0 1 0 17.6z" fill="currentColor" opacity=".28" />
+              </svg>
+              <span>主题</span>
+            </span>
+            <div class="cm-seg" role="group" aria-label="主题">
+              <button
+                v-for="name in themes"
+                :key="name"
+                class="cm-seg-btn"
+                :class="{ 'is-active': theme === name }"
+                type="button"
+                :title="`${THEME_LABELS[name]}主题`"
+                @click="setTheme(name)"
+              >
+                {{ THEME_LABELS[name] }}
+              </button>
+            </div>
+          </div>
           <!-- 释放显存 + 右侧常驻胶囊开关：整行要放两个可点区域，所以外面用 div，不再是一个 button -->
           <div class="cm-item cm-row">
             <button
@@ -238,7 +247,7 @@ import {
   stopMemStats,
 } from "./useMemStats.js";
 
-const { isLight, toggleTheme } = useTheme();
+const { theme, themes, setTheme, THEME_LABELS } = useTheme();
 const graph = inject("canvasGraph");
 const { panel, menuOpen, toggle, toggleMenu, closeMenu } = useLibrary();
 
@@ -250,10 +259,6 @@ function toggleFlow() {
 
 // 被嵌进 ComfyUI 弹窗时通知外层关闭；直接打开页面（本地调试）时退回上一页或 ComfyUI 首页
 const embedded = ref(false);
-
-function switchTheme() {
-  toggleTheme();
-}
 
 function exitCanvas() {
   closeMenu();
@@ -440,7 +445,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 160px;
+  /* 宽度按主题网格定：5 列 × 约 43px + 间距 + 内边距，再窄「高对比」就要换行 */
+  min-width: 262px;
   padding: 5px;
   border: 1px solid var(--c-line-strong);
   border-radius: 10px;
@@ -492,6 +498,60 @@ onBeforeUnmount(() => {
   margin-left: auto;
   color: var(--c-muted);
   font-size: 12px;
+}
+
+/* 主题十选一：标签单独一行，下面是 5 列 × 2 行的按钮网格。
+   十个按钮横着排会把菜单撑到 500px 以上，网格是唯一能塞进右下角的排法。
+   整行不可点，只有按钮可点 */
+.cm-theme {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px 9px;
+  cursor: default;
+}
+
+.cm-theme:hover {
+  background: transparent;
+}
+
+.cm-theme-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cm-seg {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  background: var(--c-inset);
+}
+
+.cm-seg-btn {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cm-seg-btn:hover {
+  color: var(--c-text);
+}
+
+.cm-seg-btn.is-active {
+  background: var(--c-accent-weak);
+  color: var(--c-accent);
 }
 
 /* 「释放显存」这一行拆成两个可点区域：左边清理，右边常驻胶囊开关 */

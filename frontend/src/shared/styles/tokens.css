@@ -1,4 +1,4 @@
-/* 主题令牌：暗色（默认）与亮色两套变量。组件里只用 var(--c-*)，不写死颜色 */
+/* 主题令牌：暗色（默认）、亮色、像素三套变量。组件里只用 var(--c-*)，不写死颜色 */
 
 :root {
   color-scheme: dark;
@@ -85,4 +85,348 @@ html[data-theme="light"] {
   /* 亮色主题下文字本身就是深色，改用浅色光晕托底 */
   --c-text-halo: rgba(255, 255, 255, 0.9);
   --c-backdrop: rgba(28, 32, 40, 0.35);
+}
+
+/* 像素主题：奶油米黄亮底 + 纯白卡片 + 墨色字，强调色是一组亮色
+   （橙=主操作、青=Agent、绿=素材库、红=危险，后三个在 pixel.css 里按区域分配）。
+   形状（全方角）、质感（硬阴影）、字体（Zpix）在 pixel.css 里统一处理，
+   这里只负责颜色，和另外两套保持同一批变量名 */
+html[data-theme="pixel"] {
+  color-scheme: light;
+
+  --c-bg: #fff8e7;
+  --c-surface: #ffffff;
+  --c-surface-2: #fdf1d6;
+  --c-surface-3: #fff4d6;
+  --c-line: #e6d9b8;
+  --c-border-strong: #c9b58a;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #ffedc2;
+  --c-text: #2b2a3d;
+  --c-strong-text: #14131f;
+  --c-muted: #7c7390;
+  --c-muted-2: #a89db8;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #ffffff;
+  --c-panel-2: #ffffff;
+  --c-input-bg: #fffdf5;
+  --c-inset: #fdf1d6;
+  /* 亮黄只当填充（滑块 / 开关 / 选中块）：它在米白底上只有 1.3:1 对比度，当文字色读不清。
+     亮底上的文字与描边走深一档的橙，填充配墨色字（--c-on-accent） */
+  --accent-yellow: #ffd60a;
+  --c-accent: #d9480f;
+  --c-accent-ink: #b83c08;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 14%, transparent);
+  --c-danger: #e8483c;
+  --c-danger-soft: #ffe5e0;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #f2b8ad;
+  --c-on-accent: #1a1206;
+  --c-canvas-grid: #f0e4c4;
+  --c-edge: #c9b58a;
+  --c-matte: #f6ebcf;
+  --c-editor-outline: rgba(0, 0, 0, 0.55);
+  --c-editor-handle: #14131f;
+  /* 像素风阴影是纯黑硬边，不是柔光（真正的硬阴影在 pixel.css 里） */
+  --c-shadow: rgba(60, 45, 20, 0.22);
+  --c-text-halo: rgba(255, 255, 255, 0.9);
+  --c-backdrop: rgba(60, 45, 20, 0.35);
+}
+
+/* 蓝图：普鲁士蓝底 + 白线，像晒好的工程图纸。
+   形状（全直角）、质感（细线框、无毛玻璃）和底纹在 blueprint.css 里，
+   这里只管颜色：所有面都是同一张蓝纸，靠线色和明度分层 */
+html[data-theme="blueprint"] {
+  color-scheme: dark;
+
+  --c-bg: #0a2743;
+  --c-surface: #0d2f52;
+  --c-surface-2: #0a2743;
+  --c-surface-3: #123a63;
+  --c-line: #1d4c7a;
+  --c-border-strong: #3d76a8;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #123a63;
+  --c-text: #d8e9f7;
+  --c-strong-text: #ffffff;
+  --c-muted: #8fb2cc;
+  --c-muted-2: #6a92b3;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #0d2f52;
+  --c-panel-2: #0d2f52;
+  --c-input-bg: #0a2743;
+  --c-inset: #071f36;
+  --accent-yellow: #7fdbff;
+  --c-accent: #8fd3ff;
+  --c-accent-ink: #bfe7ff;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 16%, transparent);
+  --c-danger: #ff8a7a;
+  --c-danger-soft: #3a1d1a;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #7a3b33;
+  --c-on-accent: #062236;
+  --c-canvas-grid: #17436e;
+  --c-edge: #3d76a8;
+  --c-matte: #082038;
+  --c-editor-outline: rgba(255, 255, 255, 0.6);
+  --c-editor-handle: #ffffff;
+  --c-shadow: rgba(0, 10, 25, 0.5);
+  --c-text-halo: rgba(3, 16, 30, 0.75);
+  --c-backdrop: rgba(6, 24, 42, 0.82);
+}
+
+/* CRT 绿磷终端：近黑底 + 荧光绿字。
+   等宽字体、文字光晕在 crt.css 里。扫描线明确不做：整页覆盖层会压在节点图片和缩略图上 */
+html[data-theme="crt"] {
+  color-scheme: dark;
+
+  --c-bg: #040806;
+  --c-surface: #07110b;
+  --c-surface-2: #030604;
+  --c-surface-3: #0a1a11;
+  --c-line: #123a22;
+  --c-border-strong: #1f6b3c;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #0a1a11;
+  --c-text: #b8ffcf;
+  --c-strong-text: #e6ffee;
+  --c-muted: #5fbf82;
+  --c-muted-2: #3f8f5e;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #07110b;
+  --c-panel-2: #07110b;
+  --c-input-bg: #040806;
+  --c-inset: #030604;
+  --accent-yellow: #33ff66;
+  --c-accent: #33ff66;
+  --c-accent-ink: #7dff9e;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 18%, transparent);
+  --c-danger: #ff5d5d;
+  --c-danger-soft: #2a0c0c;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #7a2b2b;
+  --c-on-accent: #021006;
+  --c-canvas-grid: #0f3d22;
+  --c-edge: #1f6b3c;
+  --c-matte: #030906;
+  --c-editor-outline: rgba(120, 255, 160, 0.55);
+  --c-editor-handle: #a6ffc4;
+  --c-shadow: rgba(0, 0, 0, 0.6);
+  --c-text-halo: rgba(0, 20, 8, 0.85);
+  --c-backdrop: rgba(2, 8, 5, 0.85);
+}
+
+/* 玻璃拟态：深靛底 + 半透明面板 + 大量毛玻璃。
+   令牌本身是半透明的（surface / panel 都带 alpha），glass.css 负责给面板补
+   backdrop-filter 和一道高光细边——这是唯一一套「令牌必须配覆盖层」的主题 */
+html[data-theme="glass"] {
+  color-scheme: dark;
+
+  --c-bg: #0a0d16;
+  --c-surface: rgba(255, 255, 255, 0.06);
+  --c-surface-2: rgba(255, 255, 255, 0.04);
+  --c-surface-3: rgba(255, 255, 255, 0.09);
+  --c-line: rgba(255, 255, 255, 0.14);
+  --c-border-strong: rgba(255, 255, 255, 0.28);
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: rgba(255, 255, 255, 0.1);
+  --c-text: #eef1f8;
+  --c-strong-text: #ffffff;
+  --c-muted: #a8b0c4;
+  --c-muted-2: #78809a;
+  --c-text-dim: var(--c-muted);
+  --c-panel: rgba(20, 24, 38, 0.55);
+  --c-panel-2: rgba(20, 24, 38, 0.35);
+  --c-input-bg: rgba(255, 255, 255, 0.06);
+  --c-inset: rgba(0, 0, 0, 0.25);
+  --accent-yellow: #8ad8ff;
+  --c-accent: #8ad8ff;
+  --c-accent-ink: #aee6ff;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 18%, transparent);
+  --c-danger: #ff7b8a;
+  --c-danger-soft: rgba(255, 80, 110, 0.16);
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: rgba(255, 120, 140, 0.35);
+  --c-on-accent: #0a1420;
+  --c-canvas-grid: #1b2233;
+  --c-edge: rgba(255, 255, 255, 0.2);
+  --c-matte: rgba(255, 255, 255, 0.03);
+  --c-editor-outline: rgba(255, 255, 255, 0.6);
+  --c-editor-handle: #ffffff;
+  --c-shadow: rgba(0, 0, 0, 0.45);
+  --c-text-halo: rgba(0, 0, 0, 0.55);
+  --c-backdrop: rgba(10, 13, 22, 0.55);
+}
+
+/* Game Boy：四色盘 #0f380f / #306230 / #8bac0f / #9bbc0f，但把最深的墨绿当屏幕底色
+   （暗屏版，和整套应用的暗色基调一致）。之前用亮屏（#9bbc0f 打底）时，
+   四色里没有比中间色更亮的可用层级，次要文字只能落在 2.7:1，分类按钮、开关、
+   说明文字全都发虚。改成暗屏后：
+     正文 #9bbc0f 压 #0f380f = 7.4:1，次要 #8bac0f = 5.1:1，
+     选中态用 15% 亮色叠底（约 #24500f），暗底上能看出被选中，
+     而叠底后文字仍有 4.5:1——再高一点文字就压不住了。
+   中间色 #306230 只用于描边和画布网格：任何文字压在上面最高只有 3.5:1，
+   所以按钮和卡片的底色一律用最深的墨绿，靠亮色描边分层。
+   危险色是唯一的破例：四色里没有能表意的红，用了 #ff5a5a，否则删除类操作和普通项长得一样。
+   字体（复用 Zpix）、方角、硬阴影在 gameboy.css 里 */
+html[data-theme="gameboy"] {
+  color-scheme: dark;
+
+  --c-bg: #0f380f;
+  --c-surface: #0f380f;
+  --c-surface-2: #0f380f;
+  --c-surface-3: rgba(155, 188, 15, 0.05);
+  --c-line: #306230;
+  --c-border-strong: #8bac0f;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: rgba(155, 188, 15, 0.14);
+  --c-text: #9bbc0f;
+  --c-strong-text: #9bbc0f;
+  --c-muted: #8bac0f;
+  --c-muted-2: #8bac0f;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #0f380f;
+  --c-panel-2: #0f380f;
+  --c-input-bg: #0f380f;
+  --c-inset: #0f380f;
+  --accent-yellow: #9bbc0f;
+  --c-accent: #9bbc0f;
+  --c-accent-ink: #9bbc0f;
+  --c-accent-weak: rgba(155, 188, 15, 0.15);
+  --c-danger: #ff5a5a;
+  --c-danger-soft: rgba(255, 90, 90, 0.16);
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: rgba(255, 90, 90, 0.5);
+  --c-on-accent: #0f380f;
+  --c-canvas-grid: #306230;
+  --c-edge: #306230;
+  --c-matte: #0f380f;
+  --c-editor-outline: rgba(155, 188, 15, 0.6);
+  --c-editor-handle: #9bbc0f;
+  --c-shadow: rgba(0, 0, 0, 0.45);
+  --c-text-halo: rgba(15, 56, 15, 0.85);
+  --c-backdrop: rgba(15, 56, 15, 0.85);
+}
+
+/* 霓虹赛博：深蓝黑底 + 品红主色。
+   像像素主题那样按区域分配副色（Agent 青、素材库紫），发光描边在 neon.css 里 */
+html[data-theme="neon"] {
+  color-scheme: dark;
+
+  --c-bg: #06060f;
+  --c-surface: #0b0b18;
+  --c-surface-2: #08080f;
+  --c-surface-3: #12122a;
+  --c-line: #241a3d;
+  --c-border-strong: #3d2b66;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #14102a;
+  --c-text: #e8e0ff;
+  --c-strong-text: #ffffff;
+  --c-muted: #9b8fc4;
+  --c-muted-2: #6b5f96;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #0b0b18;
+  --c-panel-2: #0b0b18;
+  --c-input-bg: #07070f;
+  --c-inset: #04040a;
+  --accent-yellow: #ff3df0;
+  --c-accent: #ff3df0;
+  --c-accent-ink: #ff8df6;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 16%, transparent);
+  --c-danger: #ff4d6d;
+  --c-danger-soft: #2a0a14;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #7a2338;
+  --c-on-accent: #14001a;
+  --c-canvas-grid: #1a1030;
+  --c-edge: #3d2b66;
+  --c-matte: #05050c;
+  --c-editor-outline: rgba(255, 80, 240, 0.6);
+  --c-editor-handle: #ffffff;
+  --c-shadow: rgba(0, 0, 0, 0.6);
+  --c-text-halo: rgba(5, 0, 15, 0.8);
+  --c-backdrop: rgba(6, 6, 18, 0.8);
+}
+
+/* 纸感手绘：米白纸 + 铅笔线 + 赭红主色。
+   手写字体、不规则圆角、纸纹在 paper.css 里 */
+html[data-theme="paper"] {
+  color-scheme: light;
+
+  --c-bg: #f4ecdc;
+  --c-surface: #fbf6ea;
+  --c-surface-2: #efe5d2;
+  --c-surface-3: #f7efdf;
+  --c-line: #d8c9ae;
+  --c-border-strong: #b9a481;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #efe3cc;
+  --c-text: #3a3226;
+  --c-strong-text: #221c14;
+  --c-muted: #7b6e5a;
+  --c-muted-2: #a1937c;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #fbf6ea;
+  --c-panel-2: #fbf6ea;
+  --c-input-bg: #fffdf6;
+  --c-inset: #efe5d2;
+  --accent-yellow: #e8b04b;
+  --c-accent: #b23c17;
+  --c-accent-ink: #9a3213;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 14%, transparent);
+  --c-danger: #b23c3c;
+  --c-danger-soft: #f6ded6;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #e0b3a3;
+  --c-on-accent: #fdf7ec;
+  --c-canvas-grid: #e6d9bf;
+  --c-edge: #b9a481;
+  --c-matte: #f0e7d6;
+  --c-editor-outline: rgba(60, 45, 25, 0.55);
+  --c-editor-handle: #221c14;
+  --c-shadow: rgba(80, 60, 35, 0.22);
+  --c-text-halo: rgba(255, 250, 240, 0.9);
+  --c-backdrop: rgba(70, 55, 35, 0.35);
+}
+
+/* 高对比无障碍：纯黑底 + 纯白字 + 亮黄焦点环。
+   所有文字都用满亮度（muted 也保持在 90% 以上），阴影 / 毛玻璃在 contrast.css 里清掉 */
+html[data-theme="contrast"] {
+  color-scheme: dark;
+
+  --c-bg: #000000;
+  --c-surface: #000000;
+  --c-surface-2: #000000;
+  --c-surface-3: #0a0a0a;
+  --c-line: #ffffff;
+  --c-border-strong: #ffffff;
+  --c-line-strong: var(--c-border-strong);
+  --c-hover: #1a1a1a;
+  --c-text: #ffffff;
+  --c-strong-text: #ffffff;
+  --c-muted: #e6e6e6;
+  --c-muted-2: #cfcfcf;
+  --c-text-dim: var(--c-muted);
+  --c-panel: #000000;
+  --c-panel-2: #000000;
+  --c-input-bg: #000000;
+  --c-inset: #000000;
+  --accent-yellow: #ffe600;
+  --c-accent: #ffe600;
+  --c-accent-ink: #ffe600;
+  --c-accent-weak: color-mix(in srgb, var(--c-accent) 22%, transparent);
+  --c-danger: #ff5c5c;
+  --c-danger-soft: #2a0000;
+  --c-danger-bg: var(--c-danger-soft);
+  --c-danger-line: #ff5c5c;
+  --c-on-accent: #000000;
+  --c-canvas-grid: #3a3a3a;
+  --c-edge: #ffffff;
+  --c-matte: #000000;
+  --c-editor-outline: rgba(255, 255, 255, 0.9);
+  --c-editor-handle: #ffffff;
+  --c-shadow: rgba(0, 0, 0, 0);
+  --c-text-halo: rgba(0, 0, 0, 0.9);
+  --c-backdrop: rgba(0, 0, 0, 0.9);
 }

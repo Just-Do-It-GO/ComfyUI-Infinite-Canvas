@@ -1,0 +1,92 @@
+/* 像素主题的「形状 / 质感 / 字体」层。
+   颜色在 tokens.css 的 html[data-theme="pixel"] 里，这里只处理三件颜色管不到的事：
+   1) 全方角（390 处 border-radius 分散在 61 个组件里，逐个改不现实，只能全局压平）
+   2) 关掉毛玻璃（12 处 backdrop-filter，和像素风冲突）
+   3) 悬浮层换纯黑硬阴影 + 像素字体
+   只在 data-theme="pixel" 下生效，另外两套主题完全不受影响 */
+
+@font-face {
+  font-family: "Zpix";
+  src: url("../../assets/fonts/zpix.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  /* 像素字体要等文件到了才好看，先拿系统字体顶着，别让整页空白 */
+  font-display: swap;
+}
+
+/* ---------------------------------------------------------------- 字体 */
+/* Zpix 按 12px 设计（unitsPerEm 1200），12 的整数倍最清晰。
+   应用里的字号集中在 11~13px，不逐个改（改字号会动布局），
+   用 -webkit-font-smoothing: none 关掉抗锯齿，非整倍数时也不会糊成一团 */
+html[data-theme="pixel"] body,
+html[data-theme="pixel"] button,
+html[data-theme="pixel"] input,
+html[data-theme="pixel"] textarea,
+html[data-theme="pixel"] select {
+  font-family: "Zpix", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: unset;
+}
+
+/* 数字和代码块本来就该等宽，像素字体自带等宽感，不用额外处理 */
+
+/* ---------------------------------------------------------------- 形状 */
+/* 圆角一律压平：包括伪元素和用 overflow:hidden 裁图的缩略图。
+   圆形按钮（播放键、颜色点、关闭 ×）会变成方块，这正是像素风要的效果 */
+html[data-theme="pixel"] *,
+html[data-theme="pixel"] *::before,
+html[data-theme="pixel"] *::after {
+  border-radius: 0 !important;
+}
+
+/* ---------------------------------------------------------------- 质感 */
+/* 毛玻璃在像素风里是最违和的东西，全部关掉 */
+html[data-theme="pixel"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 悬浮层换成纯黑硬阴影（4px 偏移、0 模糊）。
+   不全局替换 box-shadow：组件里有大量 0 0 0 Npx 的选中态 / 焦点环，
+   一刀切会把「选中了哪个」这类功能性提示一起抹掉 */
+html[data-theme="pixel"] .canvas-tabbar,
+html[data-theme="pixel"] .agent-fab,
+html[data-theme="pixel"] .canvas-menu .cm-pop,
+html[data-theme="pixel"] .library-dock .library-panel,
+html[data-theme="pixel"] .agent-panel,
+html[data-theme="pixel"] .node-panel,
+html[data-theme="pixel"] .float-window,
+html[data-theme="pixel"] .ap-preview {
+  box-shadow: 4px 4px 0 #000 !important;
+}
+
+/* ---------------------------------------------------------------- 多色强调 */
+/* 不同功能区各占一个亮色：主操作橙（tokens.css 里的 --c-accent）、Agent 青、素材库绿，
+   危险红本来就是独立令牌。就地重定义 --c-accent 就能让该子树里所有 var(--c-accent)
+   跟着换色，组件样式一行不用改。
+   注意 --c-accent-weak 必须一起重定义：自定义属性继承的是祖先算好的值，
+   只改 --c-accent 的话弱底色还是橙的 */
+html[data-theme="pixel"] .agent-fab,
+html[data-theme="pixel"] .agent-panel {
+  --c-accent: #0e8f9e;
+  --c-accent-ink: #0b7480;
+  --c-accent-weak: color-mix(in srgb, #0e8f9e 14%, transparent);
+}
+
+html[data-theme="pixel"] .library-dock {
+  --c-accent: #15803d;
+  --c-accent-ink: #10672f;
+  --c-accent-weak: color-mix(in srgb, #15803d 14%, transparent);
+}
+
+/* 悬停时整块往上跳一格，比颜色变化更像老游戏的按钮反馈 */
+html[data-theme="pixel"] .canvas-tabbar,
+html[data-theme="pixel"] .agent-fab,
+html[data-theme="pixel"] .cm-item {
+  transition: transform 0.08s steps(2, end);
+}
+
+/* 画布背景网格在像素主题里要更硬一点，不做柔化 */
+html[data-theme="pixel"] .vue-flow__background {
+  opacity: 0.55;
+}

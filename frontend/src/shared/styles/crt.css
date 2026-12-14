@@ -1,0 +1,31 @@
+/* CRT 绿磷终端主题的「字体 / 质感」层，颜色在 tokens.css 的 html[data-theme="crt"] 里。
+   这里只处理两件事：等宽字体、荧光字光晕。
+   只在 data-theme="crt" 下生效 */
+
+html[data-theme="crt"] body,
+html[data-theme="crt"] button,
+html[data-theme="crt"] input,
+html[data-theme="crt"] textarea,
+html[data-theme="crt"] select {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  /* 荧光字：6px 以内的绿色光晕，能看出在发光又不会糊成一团 */
+  text-shadow: 0 0 6px rgba(51, 255, 102, 0.32);
+}
+
+/* 毛玻璃和 CRT 是两种质感，关掉 */
+html[data-theme="crt"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 悬浮层改成荧光描边，代替通用柔光阴影 */
+html[data-theme="crt"] .canvas-tabbar,
+html[data-theme="crt"] .agent-fab,
+html[data-theme="crt"] .canvas-menu .cm-pop,
+html[data-theme="crt"] .library-dock .library-panel,
+html[data-theme="crt"] .agent-panel,
+html[data-theme="crt"] .node-panel,
+html[data-theme="crt"] .float-window,
+html[data-theme="crt"] .ap-preview {
+  box-shadow: 0 0 0 1px rgba(51, 255, 102, 0.28), 0 0 18px rgba(51, 255, 102, 0.16) !important;
+}

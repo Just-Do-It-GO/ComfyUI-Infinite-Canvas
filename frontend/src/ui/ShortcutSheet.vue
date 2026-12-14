@@ -498,14 +498,14 @@ onBeforeUnmount(() => {
   color: var(--c-text);
 }
 
-/* 窄屏（面板宽 min(720px, 56vw)）时宁可换行，也不要把标题挤成竖排 */
+/* 窄屏（面板宽 min(720px, 56vw)）时宁可换行，也不要把标题挤成竖排。
+   标题和列表之间不画分隔线：下面紧跟着卡片，多一条横线反而是噪音 */
 .sc-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 10px;
   padding: 12px 14px 10px;
-  border-bottom: 1px solid var(--c-line);
 }
 
 .sc-head-main {

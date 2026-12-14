@@ -1,0 +1,44 @@
+/* Game Boy 四色主题的形状 / 质感层，颜色在 tokens.css 的 html[data-theme="gameboy"] 里。
+   和像素主题同一套处理（方角 + 关毛玻璃 + 硬阴影 + Zpix），
+   区别只是阴影墨绿而非纯黑，画布网格更淡。
+   只在 data-theme="gameboy" 下生效 */
+
+/* Zpix 的 @font-face 定义在 pixel.css（两个主题共用一份，不重复声明） */
+html[data-theme="gameboy"] body,
+html[data-theme="gameboy"] button,
+html[data-theme="gameboy"] input,
+html[data-theme="gameboy"] textarea,
+html[data-theme="gameboy"] select {
+  font-family: "Zpix", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  -webkit-font-smoothing: none;
+  -moz-osx-font-smoothing: unset;
+}
+
+html[data-theme="gameboy"] *,
+html[data-theme="gameboy"] *::before,
+html[data-theme="gameboy"] *::after {
+  border-radius: 0 !important;
+}
+
+html[data-theme="gameboy"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 硬阴影：暗屏底色本身已经是最深的墨绿，再用 #0f380f 就完全看不见了，
+   改用半透明黑，在四色画面上压出一块暗边 */
+html[data-theme="gameboy"] .canvas-tabbar,
+html[data-theme="gameboy"] .agent-fab,
+html[data-theme="gameboy"] .canvas-menu .cm-pop,
+html[data-theme="gameboy"] .library-dock .library-panel,
+html[data-theme="gameboy"] .agent-panel,
+html[data-theme="gameboy"] .node-panel,
+html[data-theme="gameboy"] .float-window,
+html[data-theme="gameboy"] .ap-preview {
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.55) !important;
+}
+
+/* 网格再淡一点：整屏只有四色时，网格太实会抢节点 */
+html[data-theme="gameboy"] .vue-flow__background {
+  opacity: 0.5;
+}

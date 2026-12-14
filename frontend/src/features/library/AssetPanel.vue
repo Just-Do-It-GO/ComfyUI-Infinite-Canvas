@@ -782,14 +782,17 @@ watch([kind, category], () => reloadAssets());
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  margin: 0 12px;
+  /* 底部留 10px：面板底下就是页脚那条 border-top 分隔线，
+     不留白的话两个 1px 边框会贴成一条 2px 的粗线 */
+  margin: 0 12px 10px;
   border: 1px solid var(--c-line);
   border-radius: 10px;
   overflow: hidden;
 }
 
 .recent-box .lib-cats {
-  padding: 6px 8px 0;
+  /* 下留 8px：分类胶囊和下面的缩略图之间要透气，否则一排胶囊直接压在第一行图顶上 */
+  padding: 6px 8px 8px;
 }
 
 /* 6 个方块 + 间距 + 内边距换算下来，容器高 ≈ 宽的 1/2.9 刚好两行 */

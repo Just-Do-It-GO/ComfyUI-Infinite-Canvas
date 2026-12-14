@@ -1,0 +1,27 @@
+/* 高对比无障碍主题的「质感」层，颜色在 tokens.css 的 html[data-theme="contrast"] 里。
+   这里只做减法：清掉阴影和毛玻璃，把焦点环换成亮黄粗线。
+   只在 data-theme="contrast" 下生效 */
+
+/* 阴影、毛玻璃在这套主题里都是噪音：信息只能靠黑底白字和描边传递。
+   注意不要顺手关 background-image：缩略图、图标还在用它 */
+html[data-theme="contrast"] * {
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 焦点环：亮黄 2px + 2px 外偏移，键盘操作时任何底色上都能看见 */
+html[data-theme="contrast"] :focus-visible {
+  outline: 2px solid #ffe600 !important;
+  outline-offset: 2px;
+}
+
+/* 关掉柔化过渡：颜色对比已经很硬，渐变过渡反而让状态变化看不清 */
+html[data-theme="contrast"] body {
+  transition: none;
+}
+
+/* 画布网格不压淡，节点和背景的分界靠网格线 */
+html[data-theme="contrast"] .vue-flow__background {
+  opacity: 1;
+}

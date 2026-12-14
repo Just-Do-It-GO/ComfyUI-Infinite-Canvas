@@ -1,0 +1,42 @@
+/* 蓝图主题的「形状 / 质感」层，颜色在 tokens.css 的 html[data-theme="blueprint"] 里。
+   这里只处理颜色管不到的四件事：
+   1) 全直角（工程图纸没有圆角）
+   2) 关掉毛玻璃
+   3) 悬浮层用一道细亮线代替柔光阴影
+   4) 页面底纹铺一层淡钢蓝细网格
+   只在 data-theme="blueprint" 下生效 */
+
+html[data-theme="blueprint"] *,
+html[data-theme="blueprint"] *::before,
+html[data-theme="blueprint"] *::after {
+  border-radius: 0 !important;
+}
+
+html[data-theme="blueprint"] * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 悬浮层：1px 亮线勾边 + 深色投影，像压在图纸上的描图纸 */
+html[data-theme="blueprint"] .canvas-tabbar,
+html[data-theme="blueprint"] .agent-fab,
+html[data-theme="blueprint"] .canvas-menu .cm-pop,
+html[data-theme="blueprint"] .library-dock .library-panel,
+html[data-theme="blueprint"] .agent-panel,
+html[data-theme="blueprint"] .node-panel,
+html[data-theme="blueprint"] .float-window,
+html[data-theme="blueprint"] .ap-preview {
+  box-shadow: 0 0 0 1px rgba(143, 211, 255, 0.35), 0 12px 30px rgba(0, 12, 28, 0.45) !important;
+}
+
+/* 图纸底纹：24px 一格的细网格。画布本身有 Vue Flow 的网格，这层主要在面板外露边角时透出来 */
+html[data-theme="blueprint"] body {
+  background-image: linear-gradient(rgba(143, 211, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(143, 211, 255, 0.06) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px;
+}
+
+/* 画布的网格点不柔化，图纸的线应该是硬的 */
+html[data-theme="blueprint"] .vue-flow__background {
+  opacity: 1;
+}

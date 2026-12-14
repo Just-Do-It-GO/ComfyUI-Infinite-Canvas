@@ -3,6 +3,17 @@ import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 import "./shared/styles/tokens.css";
 import "./shared/styles/base.css";
+// 各主题的形状 / 质感 / 字体覆盖层，颜色都在 tokens.css。
+// 只在各自的 data-theme 下生效，互不影响；顺序上也必须在 base.css 之后，
+// 因为里面用 background-image 叠底纹、改 border-radius
+import "./shared/styles/pixel.css";
+import "./shared/styles/blueprint.css";
+import "./shared/styles/crt.css";
+import "./shared/styles/glass.css";
+import "./shared/styles/gameboy.css";
+import "./shared/styles/neon.css";
+import "./shared/styles/paper.css";
+import "./shared/styles/contrast.css";
 import App from "./App.vue";
 import { useTheme } from "./shared/useTheme.js";
 import { hydrateKeymap } from "./shared/keyboard/keymap.js";

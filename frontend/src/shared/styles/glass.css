@@ -1,0 +1,26 @@
+/* 玻璃拟态主题的「质感」层。这套主题的令牌本身就是半透明的
+   （--c-surface / --c-panel 带 alpha），不补 backdrop-filter 会灰成一片，
+   所以这是唯一一套「令牌必须配覆盖层」的主题。
+   只在 data-theme="glass" 下生效 */
+
+/* 深靛底上压两团冷色光：毛玻璃后面得有东西可「糊」，玻璃才有层次 */
+html[data-theme="glass"] body {
+  background-image: radial-gradient(900px 600px at 15% 0%, rgba(120, 190, 255, 0.18), transparent 60%),
+    radial-gradient(800px 600px at 90% 100%, rgba(180, 130, 255, 0.16), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* 所有悬浮层：大半径毛玻璃 + 顶部 1px 高光 + 外投影。
+   高光那道 inset 阴影是玻璃质感的关键，少了就像半透明纸片 */
+html[data-theme="glass"] .canvas-tabbar,
+html[data-theme="glass"] .agent-fab,
+html[data-theme="glass"] .canvas-menu .cm-pop,
+html[data-theme="glass"] .library-dock .library-panel,
+html[data-theme="glass"] .agent-panel,
+html[data-theme="glass"] .node-panel,
+html[data-theme="glass"] .float-window,
+html[data-theme="glass"] .ap-preview {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}

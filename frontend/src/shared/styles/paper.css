@@ -1,0 +1,40 @@
+/* 纸感手绘主题的「字体 / 形状 / 质感」层，颜色在 tokens.css 的 html[data-theme="paper"] 里。
+   这里只做三件事：楷体字、纸纹、关键浮层的不规则圆角。
+   只在 data-theme="paper" 下生效 */
+
+/* 手写感不引入新字体，直接走系统楷体栈：
+   macOS 有 Xingkai SC / Kaiti SC，Windows 有 KaiTi，其余退回 cursive */
+html[data-theme="paper"] body,
+html[data-theme="paper"] button,
+html[data-theme="paper"] input,
+html[data-theme="paper"] textarea,
+html[data-theme="paper"] select {
+  font-family: "Xingkai SC", "Kaiti SC", "STKaiti", "KaiTi", "楷体", cursive;
+}
+
+/* 纸纹：两层错位的极淡点阵，近看像粗糙纸面，远看只是有点颗粒 */
+html[data-theme="paper"] body {
+  background-image: radial-gradient(rgba(120, 95, 60, 0.07) 1px, transparent 1px),
+    radial-gradient(rgba(120, 95, 60, 0.05) 1px, transparent 1px);
+  background-size: 7px 7px, 11px 11px;
+  background-position: 0 0, 3px 5px;
+}
+
+/* 关键浮层用不对称圆角，像手画的框；
+   不全局改圆角：圆形小按钮（颜色点、播放键）歪掉会显得像渲染错误 */
+html[data-theme="paper"] .canvas-tabbar,
+html[data-theme="paper"] .agent-fab,
+html[data-theme="paper"] .canvas-menu .cm-pop,
+html[data-theme="paper"] .library-dock .library-panel,
+html[data-theme="paper"] .agent-panel,
+html[data-theme="paper"] .node-panel,
+html[data-theme="paper"] .float-window,
+html[data-theme="paper"] .ap-preview {
+  border-radius: 14px 10px 16px 9px / 9px 15px 8px 14px !important;
+  box-shadow: 0 10px 26px rgba(80, 60, 35, 0.16) !important;
+}
+
+/* 容器节点里的面板也走同一套手绘边 */
+html[data-theme="paper"] .node-panel {
+  border-radius: 10px 14px 9px 15px / 14px 9px 13px 8px !important;
+}

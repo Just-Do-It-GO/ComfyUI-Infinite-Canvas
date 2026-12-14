@@ -1,0 +1,45 @@
+/* 霓虹赛博主题的「质感」层，颜色在 tokens.css 的 html[data-theme="neon"] 里。
+   这里负责发光：悬浮层描边光、按区域分配副色、选中态光晕。
+   只在 data-theme="neon" 下生效 */
+
+/* 不同功能区各占一个霓虹色：主操作品红（令牌里的 --c-accent）、Agent 青、素材库紫。
+   就地重定义 --c-accent 就能带动整个子树的 var(--c-accent)；
+   --c-accent-weak 必须一起重定义，自定义属性继承的是祖先算好的值 */
+html[data-theme="neon"] .agent-fab,
+html[data-theme="neon"] .agent-panel {
+  --c-accent: #22e6ff;
+  --c-accent-ink: #7ef1ff;
+  --c-accent-weak: color-mix(in srgb, #22e6ff 16%, transparent);
+}
+
+html[data-theme="neon"] .library-dock {
+  --c-accent: #a06bff;
+  --c-accent-ink: #c8a8ff;
+  --c-accent-weak: color-mix(in srgb, #a06bff 16%, transparent);
+}
+
+/* 悬浮层：1px 亮线 + 一圈彩色辉光，再加一层深投影撑住轮廓 */
+html[data-theme="neon"] .canvas-tabbar,
+html[data-theme="neon"] .agent-fab,
+html[data-theme="neon"] .canvas-menu .cm-pop,
+html[data-theme="neon"] .library-dock .library-panel,
+html[data-theme="neon"] .agent-panel,
+html[data-theme="neon"] .node-panel,
+html[data-theme="neon"] .float-window,
+html[data-theme="neon"] .ap-preview {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-accent) 35%, transparent),
+    0 0 22px color-mix(in srgb, var(--c-accent) 22%, transparent), 0 18px 44px rgba(0, 0, 0, 0.6) !important;
+}
+
+/* 选中态加光晕：菜单开关、底部胶囊、主题分段按钮 */
+html[data-theme="neon"] .cm-fab.is-open,
+html[data-theme="neon"] .lib-tab.is-active,
+html[data-theme="neon"] .cm-seg-btn.is-active {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--c-accent) 45%, transparent);
+}
+
+/* 标题类文字带一点灯管辉光 */
+html[data-theme="neon"] .cm-fab,
+html[data-theme="neon"] .lib-tab.is-active {
+  text-shadow: 0 0 8px color-mix(in srgb, var(--c-accent) 40%, transparent);
+}
