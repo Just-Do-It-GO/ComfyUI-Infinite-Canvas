@@ -46,10 +46,10 @@ export const currentModel = ref("");
 export const currentThinking = ref("");
 
 // ------------------------------------------------------------ 技能（skill）
-// 技能是对话级设置：切换只影响后续消息，不新开会话、也不清历史。
-// 内置 canvas / chat 由后端代码提供，外部技能是 data/skills/<id>/SKILL.md
-export const skills = ref([]); // [{id, name, description, mode, tools, builtin}]
-export const currentSkill = ref("canvas");
+// 技能是知识包：勾上的几个这一轮把正文整段塞进 system，没勾的只出现在
+// 「其他可用技能」清单里，模型需要时用 load_skill 按需读。
+// 它不影响能用哪些工具——那是会话的事，不该由一份说明书决定
+export const skills = ref([]); // [{id, name, description}]
 
 // 当前会话里被服务商内容审核拒过的图（"uid#序号"），随会话一起落盘。
 //
@@ -145,7 +145,8 @@ export const MESSAGE_FIELDS = [
   "results",
   "trace",
   "model",
-  "skill",
+  // 这一轮展开了哪几个技能（输入框里勾的）：用户消息气泡里要能回看
+  "skills",
   "ts",
   "uid",
   "error",
@@ -171,7 +172,8 @@ function insertServerMessages(added) {
       uid: raw.uid,
       ts: Number(raw.ts) || 0,
       model: raw.model || "",
-      skill: raw.skill || "",
+      // 这一轮展开了哪几个技能（老会话只有单个 skill，兜底按一个读）
+      skills: Array.isArray(raw.skills) ? raw.skills : raw.skill ? [raw.skill] : [],
     };
     if (raw.trace && raw.trace.length) item.process = processFromTrace(raw.trace);
     if (raw.files && raw.files.length) item.files = raw.files;
@@ -199,33 +201,51 @@ export function skillById(id) {
   return skills.value.find((item) => item.id === id) || null;
 }
 
-/** 技能名（脚注 / 分隔线 / chip 用）：技能被删了就退回内置名 */
-export function skillNameOf(id) {
-  const item = skillById(id) || skillById("canvas");
-  return item ? item.name : "画布助手";
+// 历史消息里记的技能 id：技能后来被删了就直接显示 id，
+// 不能显示成空——那会让一条挂了三个技能的消息看起来什么都没挂
+export function skillLabel(id) {
+  const item = skillById(id);
+  return item ? item.name : String(id || "");
 }
 
 export async function loadSkills() {
   try {
     const data = await fetchSkills();
     skills.value = data?.skills || [];
-    // 正在用的技能被删掉了：退回画布助手，别留一个后端认不出的 id
-    if (!skills.value.some((item) => item.id === currentSkill.value)) {
-      currentSkill.value = "canvas";
-    }
+    // 勾着的技能可能被删了：残留的 id 会让请求带上后端认不出的技能
+    pruneActiveSkills();
   } catch {
     /* 服务未就绪时静默 */
   }
 }
 
-/** 切换技能：只改这条对话的设置，下一条消息立刻生效 */
-export function setSkill(id) {
+// 本轮展开的技能：勾上就一直生效（不是只发一次），做同一件事的几轮里不用反复去勾。
+// 跟着会话走——切回某条对话时恢复当时勾的那几个
+export const activeSkills = ref([]);
+// 和后端 _pick_skills 的上限对齐：再多 system 会明显变长
+export const MAX_ACTIVE_SKILLS = 8;
+
+/** 加入 / 移出本轮展开的技能 */
+export function toggleActiveSkill(id) {
   const item = skillById(id);
-  if (!item || item.id === currentSkill.value) return null;
-  currentSkill.value = item.id;
-  // 用户可能切完就关面板：立刻落盘，别等发消息
+  if (!item) return null;
+  const at = activeSkills.value.indexOf(id);
+  if (at >= 0) {
+    activeSkills.value = activeSkills.value.filter((value) => value !== id);
+    // 勾选是会话设置：立刻落盘，别等下一次发消息才记住
+    flushMessages();
+    return null;
+  }
+  if (activeSkills.value.length >= MAX_ACTIVE_SKILLS) return "max";
+  activeSkills.value = [...activeSkills.value, id];
   flushMessages();
   return item;
+}
+
+/** 技能被删掉之后把残留的 id 摘掉，否则请求里会带着后端认不出的技能 */
+export function pruneActiveSkills() {
+  const alive = new Set(skills.value.map((item) => item.id));
+  activeSkills.value = activeSkills.value.filter((id) => alive.has(id));
 }
 
 /** 管理界面用：读某个技能的正文和文件清单 */
@@ -238,20 +258,19 @@ export async function fetchSkillFile(id, path) {
   return fetchSkillFileApi(id, path);
 }
 
-/** 改已装技能的名字 / 模式 */
-export async function saveSkill(id, { name = "", mode = "" } = {}) {
-  const data = await saveSkillApi(id, { name, mode });
+/** 改已装技能的名字 */
+export async function saveSkill(id, { name = "" } = {}) {
+  const data = await saveSkillApi(id, { name });
   await loadSkills();
   return data.skill;
 }
 
-/** 删除已装技能；删掉的正好是当前技能时，切回画布助手并落盘 */
+/** 删除已装技能：它正被勾着的话，摘掉并落盘 */
 export async function removeSkill(id) {
   await removeSkillItem(id);
-  const wasCurrent = currentSkill.value === id;
-  // loadSkills 会把失效的 currentSkill 归到 canvas，这里只需把结果落盘
+  const wasActive = activeSkills.value.includes(id);
   await loadSkills();
-  if (wasCurrent) flushMessages();
+  if (wasActive) flushMessages();
   return true;
 }
 
@@ -514,7 +533,7 @@ export async function switchSession(id, force = false) {
     currentProvider.value = pick.provider;
     currentModel.value = pick.model;
     currentThinking.value = normalizeThinking(pick.provider, "");
-    currentSkill.value = "canvas";
+    activeSkills.value = [];
     return;
   }
   // 读回来之前先标成「没加载」，避免这期间发出的落盘把服务端历史冲掉
@@ -538,9 +557,16 @@ export async function switchSession(id, force = false) {
     }
     // 思考强度也按会话恢复；值被从配置里删掉了就归到默认值
     currentThinking.value = normalizeThinking(currentProvider.value, data.thinking || "");
-    // 技能跟着会话走：切回这条对话就恢复当时用的技能（被删了就用画布助手）
-    const savedSkill = data.skill || "canvas";
-    currentSkill.value = skillById(savedSkill) ? savedSkill : "canvas";
+    // 勾选的技能跟着会话走：切回这条对话就恢复当时勾的那几个。
+    // 老会话存的是单个 skill，兜底按一个读；技能还没加载回来时先原样收下，
+    // 之后 loadSkills 会 pruneActiveSkills 把失效的摘掉
+    const savedSkills = Array.isArray(data.skills)
+      ? data.skills
+      : data.skill
+        ? [data.skill]
+        : [];
+    const aliveSkills = savedSkills.filter((id) => !skills.value.length || skillById(id));
+    activeSkills.value = aliveSkills.slice(0, MAX_ACTIVE_SKILLS);
     messages.value = (data.messages || []).map((m) => {
       const msg = {
         role: m.role,
@@ -555,8 +581,8 @@ export async function switchSession(id, force = false) {
         ...(m.codeOpen && Object.keys(m.codeOpen).length ? { codeOpen: { ...m.codeOpen } } : {}),
         // 助手回复当时用的模型名：切换模型后历史里仍标着原来的
         model: m.model || "",
-        // 这条回复当时用的技能：脚注上「技能名 · 模型」
-        skill: m.skill || "",
+        // 这一轮展开了哪几个技能：气泡上方要能回看（老会话只有单个 skill）
+        skills: Array.isArray(m.skills) ? m.skills : m.skill ? [m.skill] : [],
       };
       // 工具轨迹还原成过程流：刷新后仍能看到上一轮做过哪些操作
       if (m.trace && m.trace.length) msg.process = processFromTrace(m.trace);
@@ -602,8 +628,8 @@ export function newSession() {
   currentProvider.value = pick.provider;
   currentModel.value = pick.model;
   currentThinking.value = normalizeThinking(pick.provider, "");
-  // 新会话按默认技能开，不继承上一条对话的技能
-  currentSkill.value = "canvas";
+  // 新会话不继承上一条对话勾的技能：技能是「这条对话要不要展开某份知识」
+  activeSkills.value = [];
   // 新会话没有被拒过的图：那份记录属于上一条对话
   imagesDenied.value = [];
   // 新会话本来就是空的，落盘覆盖是正常行为
@@ -696,15 +722,13 @@ export async function flushMessages() {
     provider: currentProvider.value,
     model: currentModel.value,
     thinking: currentThinking.value,
-    // 当前技能：切回来时恢复（不落盘的话刷新就回到画布助手了）
-    skill: currentSkill.value,
+    // 勾选的技能：切回来时恢复（不落盘的话刷新就一个都不展开了）
+    skills: activeSkills.value.slice(),
     // 前端读到的服务端版本：对不上 = 别的标签页也写过，后端会先合并
     base_revision: currentRevision.value,
     // 被审核拒过的图（uid#序号）：跟着会话存，刷新 / 后端重启都还记得
     images_denied: imagesDenied.value.slice(),
     messages: messages.value
-      // 切换技能的分隔线只是界面提示，不进历史、也不发给模型
-      .filter((m) => m.role !== "divider")
       // 只有生成产物、正文为空的消息也要存：否则刷新一下图就没了
       .filter(
         (m) =>
@@ -769,8 +793,8 @@ export async function flushMessages() {
         if (m.codeOpen && Object.keys(m.codeOpen).length) item.codeOpen = { ...m.codeOpen };
         // 助手回复用的模型：切换模型后历史里仍要标出当时是哪个答的
         if (m.role === "assistant" && m.model) item.model = m.model;
-        // 助手回复用的技能：脚注要还原「技能名 · 模型」
-        if (m.role === "assistant" && m.skill) item.skill = m.skill;
+        // 这一轮展开了哪几个技能：用户消息上记一份，刷新后气泡上方还能回看
+        if (m.skills && m.skills.length) item.skills = m.skills.slice();
         // 工具轨迹：下一轮请求会把它压成一句话回填给模型（见 _trace_note）
         if (m.role === "assistant") {
           const trace = traceFromProcess(m.process);

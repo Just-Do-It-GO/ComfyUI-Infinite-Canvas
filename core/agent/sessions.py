@@ -45,8 +45,9 @@ def _new_session():
         "model": "",
         # 思考强度（连接里自定义的可选值之一）：输入框上方随时可切
         "thinking": "",
-        # 这条会话用的技能 id（空 = 画布助手）：技能是对话级设置，不新开会话
-        "skill": "",
+        # 这条会话当前勾着哪几个技能（空 = 一个都不展开，模型按需 load）：
+        # 技能是知识包，勾选只是「这轮把哪几份正文直接塞进 system」
+        "skills": [],
         # 写入版本号：每次落盘 +1。前端带上自己读到的版本，对不上说明
         # 另一个标签页改过这条会话，后端先按消息 uid 合并再落盘，避免整份覆盖丢消息
         "revision": 0,
@@ -77,7 +78,7 @@ def _list_sessions():
                 "count": len(data.get("messages") or []),
                 "provider": str(data.get("provider") or ""),
                 "model": str(data.get("model") or ""),
-                "skill": str(data.get("skill") or ""),
+                "skills": [str(item)[:60] for item in (data.get("skills") or []) if item],
                 "revision": _revision_of(data),
             }
         )

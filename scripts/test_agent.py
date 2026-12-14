@@ -124,6 +124,7 @@ def _load_package():
 _load_package()
 
 agent_sessions = importlib.import_module("infcanvas.core.agent.sessions")
+skills = importlib.import_module("infcanvas.core.agent.skills")
 agent_routes = importlib.import_module("infcanvas.routes.agent")
 route_sessions = importlib.import_module("infcanvas.routes.agent.sessions")
 route_messages = importlib.import_module("infcanvas.routes.agent.messages")
@@ -396,6 +397,146 @@ class AgentToolTests(unittest.TestCase):
         self.assertFalse(route_chat._reply_needs_nudge("嗯", [{"role": "user", "text": "随便聊聊"}]))
 
 
+# ---------------------------------------------------------------- 技能组合
+class SkillComposeTests(unittest.TestCase):
+    """技能是知识包：只影响「模型知道什么」，不影响「能用哪些工具」。
+
+    这里钉三件事：勾了的正文展开、没勾的只留一行清单、清单顺序稳定
+    （system 是前缀缓存第一段，顺序一变整段失效）。
+    """
+
+    CATALOG = [
+        {"id": "pdf", "name": "PDF 处理", "description": "拆分 / 合并 / 提取文字"},
+        {"id": "excel", "name": "表格", "description": "读写 xlsx"},
+        {"id": "web", "name": "网页", "description": "抓网页正文"},
+    ]
+
+    def build(self, active=None, catalog=None):
+        from unittest import mock
+
+        with mock.patch.object(
+            skills, "list_skills", return_value=catalog or self.CATALOG
+        ):
+            return skills.build_system("COMMON", "CANVAS", active)
+
+    def test_canvas_layer_always_present(self):
+        """没有「纯聊天」这种能把画布层整段摘掉的模式了"""
+        for active in (None, [], [{"id": "pdf", "name": "PDF", "body": "x"}]):
+            self.assertIn("CANVAS", self.build(active))
+
+    def test_active_bodies_expand_and_others_stay_in_list(self):
+        system = self.build(
+            [
+                {"id": "pdf", "name": "PDF 处理", "body": "PDF 的做法"},
+                {"id": "excel", "name": "表格", "body": "表格的做法"},
+            ]
+        )
+        self.assertIn("# 技能：PDF 处理（id: pdf）", system)
+        self.assertIn("PDF 的做法", system)
+        self.assertIn("# 技能：表格（id: excel）", system)
+        self.assertIn("表格的做法", system)
+        # 展开过的不再进清单，没展开的只留一行简介
+        self.assertNotIn("- pdf：", system)
+        self.assertNotIn("- excel：", system)
+        self.assertIn("- web：抓网页正文", system)
+
+    def test_heading_carries_id(self):
+        """正文里提到 references/xxx.md 时，模型得知道拿哪个 id 去 load"""
+        system = self.build(
+            [{"id": "aliyun-video", "name": "云端视频", "body": "看 references/api.md"}]
+        )
+        self.assertIn("id: aliyun-video", system)
+
+    def test_empty_active_still_lists_everything(self):
+        """一个都不勾是合法状态：清单照发，模型按需 load"""
+        system = self.build([])
+        for sid in ("pdf", "excel", "web"):
+            self.assertIn(f"- {sid}：", system)
+        self.assertNotIn("# 技能：", system)
+
+    def test_list_order_is_stable(self):
+        """system 是前缀缓存的第一段：顺序一变，整段缓存失效"""
+        first = self.build([{"id": "pdf", "name": "PDF", "body": "x"}])
+        shuffled = list(reversed(self.CATALOG))
+        second = self.build([{"id": "pdf", "name": "PDF", "body": "x"}], shuffled)
+        self.assertEqual(first, second)
+
+    def test_no_duplicate_when_same_skill_twice(self):
+        system = self.build(
+            [
+                {"id": "pdf", "name": "PDF", "body": "PDF 的做法"},
+                {"id": "pdf", "name": "PDF", "body": "PDF 的做法"},
+            ]
+        )
+        self.assertEqual(system.count("PDF 的做法"), 1)
+
+    def test_pick_skills_filters(self):
+        from unittest import mock
+
+        with mock.patch.object(
+            skills,
+            "get_skill",
+            side_effect=lambda sid: next(
+                (item for item in self.CATALOG if item["id"] == sid), None
+            ),
+        ):
+            # 去重、跳过不存在的
+            picked = route_chat._pick_skills(["web", "web", "pdf", "不存在", "", None])
+            self.assertEqual([item["id"] for item in picked], ["web", "pdf"])
+            # 不是列表就当没勾：别把字符串拆成一个个字符
+            self.assertEqual(route_chat._pick_skills("web"), [])
+            self.assertEqual(route_chat._pick_skills(None), [])
+        # 最多 8 个
+        with mock.patch.object(
+            skills, "get_skill", side_effect=lambda sid: {"id": sid} if sid else None
+        ):
+            self.assertEqual(
+                len(route_chat._pick_skills([f"s{i}" for i in range(20)])), 8
+            )
+
+    def test_read_skill_file_needs_id_when_ambiguous(self):
+        """没传 skill 时只有「本轮正好展开一个」才敢猜，否则让模型说清楚"""
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        for sid, body in (("pdf", "PDF 正文"), ("web", "网页正文")):
+            os.makedirs(os.path.join(tmp, sid))
+            with open(os.path.join(tmp, sid, "SKILL.md"), "w", encoding="utf-8") as fh:
+                fh.write(f"---\nname: {sid}\n---\n{body}")
+        from unittest import mock
+
+        with mock.patch.object(skills, "_skills_dir", return_value=tmp):
+            skills.begin_turn(["pdf"])
+            ok, payload = skills.read_skill_file("", "")
+            self.assertTrue(ok)
+            self.assertIn("PDF 正文", payload["content"])
+            # 两个都展开：猜错会把 A 的 reference 当成 B 的读出来
+            skills.begin_turn(["pdf", "web"])
+            ok, payload = skills.read_skill_file("", "")
+            self.assertFalse(ok)
+            self.assertIn("pdf", payload["error"])
+            # 显式传 id 永远可以
+            ok, payload = skills.read_skill_file("web", "")
+            self.assertTrue(ok)
+            self.assertIn("网页正文", payload["content"])
+
+    def test_write_frontmatter_drops_legacy_mode(self):
+        """老技能包里写着 mode / tools：改名字时顺手清掉，别让后来的人以为它还管用"""
+        import tempfile
+
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "SKILL.md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("---\nname: 旧技能\nmode: replace\ntools: [inspect]\n---\n正文")
+        skills._write_frontmatter(path, {"name": "新技能"})
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("name: 新技能", text)
+        self.assertNotIn("mode:", text)
+        self.assertNotIn("tools:", text)
+        self.assertIn("正文", text)
+
+
 # ---------------------------------------------------------------- prompt 组装
 class PromptTests(unittest.TestCase):
     def tearDown(self):
@@ -422,19 +563,24 @@ class PromptTests(unittest.TestCase):
             {"role": "user", "text": "再改一下", "ts": 3},
         ]
         # 返回 (messages, media)：media 是这次真正发出去的图，审核拦截时靠它定位
-        messages, media = route_messages._build_messages(raw, cfg, False, None, {"mode": "addon"})
+        messages, media = route_messages._build_messages(raw, cfg, False, None, [])
         self.assertEqual(messages[0]["role"], "system")
         self.assertIn("画布是什么", messages[0]["content"])
         assistant = [m for m in messages if m["role"] == "assistant"][0]
         self.assertIn("上一轮工具轨迹", assistant["content"])
         self.assertIn("generate(workflow=W)", assistant["content"])
 
-    def test_build_messages_chat_mode_drops_canvas_prompt(self):
+    def test_build_messages_has_canvas_layer_without_skills(self):
+        """技能不影响画布层：一个都没勾也照发（「纯聊天」已经删掉了）"""
         messages, _media = route_messages._build_messages(
-            [{"role": "user", "text": "你好"}], {"context_turns": 5, "context_tokens": 128}, False, None, {"mode": "chat"}
+            [{"role": "user", "text": "你好"}],
+            {"context_turns": 5, "context_tokens": 128},
+            False,
+            None,
+            [],
         )
         self.assertIn("你是 ComfyUI 无限画布内置的 AI 助手", messages[0]["content"])
-        self.assertNotIn("画布是什么", messages[0]["content"])
+        self.assertIn("画布是什么", messages[0]["content"])
 
     def test_attach_snapshot_in_place(self):
         route_state._canvas_snapshots["c1"] = {
@@ -498,6 +644,29 @@ class SessionTests(unittest.TestCase):
         session = run(agent_routes.get_session(FakeRequest(None, {"session_id": self.sid})))
         saved = session.data["messages"][0]
         self.assertEqual(saved["codeOpen"], {"0": False, "2": True})
+
+    def test_skills_survive_save_and_reload(self):
+        """这一轮展开了哪几个技能要能回看：刷新后气泡上还看得见，
+        否则一条勾了三个技能的消息回看时看起来什么都没勾"""
+        msg = message("u-s", "一起做个视频", role="user")
+        msg["skills"] = ["web", "pdf", "", None, "  web  "]
+        self.save({"messages": [msg]})
+        session = run(agent_routes.get_session(FakeRequest(None, {"session_id": self.sid})))
+        # 空值 / None 丢掉，其余原样保留（去重是前端的事，后端只管别写坏）
+        self.assertEqual(session.data["messages"][0]["skills"], ["web", "pdf", "web"])
+
+    def test_skills_capped_and_ignored_when_not_list(self):
+        msg = message("u-t", "x", role="user")
+        msg["skills"] = [f"s{i}" for i in range(20)]
+        self.save({"messages": [msg]})
+        session = run(agent_routes.get_session(FakeRequest(None, {"session_id": self.sid})))
+        self.assertEqual(len(session.data["messages"][0]["skills"]), 8)
+        # 不是列表就当没勾：别把字符串拆成一个个字符
+        other = message("u-u", "y", role="user")
+        other["skills"] = "web"
+        self.save({"messages": [msg, other]})
+        session = run(agent_routes.get_session(FakeRequest(None, {"session_id": self.sid})))
+        self.assertNotIn("skills", session.data["messages"][1])
 
     def test_code_open_rejects_bad_keys(self):
         """段号必须是 0 起的整数、值必须是布尔：错位比没有更糟"""

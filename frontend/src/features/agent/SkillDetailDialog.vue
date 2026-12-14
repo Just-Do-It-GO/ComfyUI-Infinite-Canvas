@@ -1,11 +1,10 @@
 <template>
-  <!-- 技能详情：技能行右侧铅笔打开（正文 / 文件 / 改名改模式 / 删除） -->
+  <!-- 技能详情：技能行右侧铅笔打开（正文 / 文件 / 改名 / 删除） -->
   <FloatingWindow v-if="visible" title="技能详情" width="400px" height="auto" tone="chat" @close="close">
     <div class="an">
       <template v-if="detail">
         <div class="mg-head">
           <span class="mg-name">{{ detail.name }}</span>
-          <span class="mg-meta">{{ modeLabel(detail.mode) }}</span>
         </div>
         <p v-if="file" class="mg-file-head">
           <button class="mg-back" type="button" @click="file = null">← 回到正文</button>
@@ -29,22 +28,6 @@
         <div class="an-row">
           <span class="an-label">名字</span>
           <input v-model="name" class="an-input" type="text" maxlength="60" spellcheck="false" />
-        </div>
-        <div class="an-row">
-          <span class="an-label">模式</span>
-          <div class="an-modes">
-            <button
-              v-for="m in SKILL_MODES"
-              :key="m.id"
-              class="an-mode"
-              :class="{ 'is-on': mode === m.id }"
-              type="button"
-              @click="mode = m.id"
-            >
-              <b>{{ m.label }}</b>
-              <span>{{ m.hint }}</span>
-            </button>
-          </div>
         </div>
         <div v-if="error" class="an-error">{{ error }}</div>
         <div class="an-actions">
@@ -72,16 +55,14 @@ import FloatingWindow from "../../ui/FloatingWindow.vue";
 import { fetchSkillDetail, fetchSkillFile, saveSkill, removeSkill } from "./useAgent.js";
 import { toast } from "../../shared/useToast.js";
 import { confirm } from "../../shared/confirm.js";
-import { SKILL_MODES, modeLabel } from "./utils/skillModes.js";
 import { fmtBytes } from "./utils/bytes.js";
 import "./styles/dialog.css";
 
 const visible = ref(false);
-const detail = ref(null); // {id, name, mode, body, files…}
+const detail = ref(null); // {id, name, body, files…}
 const busy = ref(false);
 const error = ref("");
 const name = ref("");
-const mode = ref("addon");
 // 正在看哪个文件：null = 看 SKILL.md 正文
 const file = ref(null); // {path, content, truncated}
 const fileBusy = ref(false);
@@ -102,7 +83,6 @@ async function load(id) {
     const data = await fetchSkillDetail(id);
     detail.value = data;
     name.value = data.name || "";
-    mode.value = data.mode || "addon";
     // 重新读详情（比如刚保存完）时回到正文，别停在某个旧文件上
     file.value = null;
   } catch (err) {
@@ -137,9 +117,9 @@ async function save() {
   busy.value = true;
   error.value = "";
   try {
-    await saveSkill(detail.value.id, { name: name.value, mode: mode.value });
+    await saveSkill(detail.value.id, { name: name.value });
     toast("已保存");
-    // 重新拉一次：名字 / 模式以磁盘上的 frontmatter 为准，避免界面和文件不一致
+    // 重新拉一次：名字以磁盘上的 frontmatter 为准，避免界面和文件不一致
     await load(detail.value.id);
   } catch (err) {
     error.value = err.message;

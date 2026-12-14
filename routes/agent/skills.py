@@ -12,9 +12,9 @@ async def list_skills(request):
 
 
 async def install_skill(request):
-    """上传第一步：收包、解到临时目录、解析出 name / description / mode。
+    """上传第一步：收包、解到临时目录、解析出 name / description。
 
-    真正的落盘等前端确认窗点「安装」后走 commit：用户可能改名、改 mode，
+    真正的落盘等前端确认窗点「安装」后走 commit：用户可能改名，
     也有可能同名冲突要改 id，这时候还没往 data/skills 里写过东西。
     """
     try:
@@ -55,7 +55,7 @@ async def install_skill(request):
 
 
 async def commit_skill(request):
-    """上传第二步：确认名字 / mode 后落盘。同名冲突返回 409，由前端决定覆盖还是改名"""
+    """上传第二步：确认名字后落盘。同名冲突返回 409，由前端决定覆盖还是改名"""
     try:
         payload = await request.json()
     except Exception:
@@ -67,7 +67,6 @@ async def commit_skill(request):
         str(payload.get("token") or ""),
         str(payload.get("id") or ""),
         str(payload.get("name") or ""),
-        str(payload.get("mode") or ""),
         bool(payload.get("force")),
     )
     if not ok:
@@ -106,7 +105,7 @@ async def get_skill_file(request):
 
 
 async def update_skill(request):
-    """改名字 / 改 mode：只动 SKILL.md 的 frontmatter，文件本身不动"""
+    """改名字：只动 SKILL.md 的 frontmatter，文件本身不动"""
     try:
         payload = await request.json()
     except Exception:
@@ -117,7 +116,6 @@ async def update_skill(request):
         _skills.update_skill,
         request.match_info["skill_id"],
         payload.get("name"),
-        str(payload.get("mode") or ""),
     )
     if not ok:
         return web.json_response(result, status=400)

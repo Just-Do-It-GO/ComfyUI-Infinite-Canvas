@@ -113,6 +113,7 @@
         <button
           v-if="!atBottom"
           class="ap-jump"
+          :class="{ 'is-above-skills': activeSkills.length }"
           type="button"
           title="回到底部"
           aria-label="回到底部"
@@ -137,7 +138,6 @@
       ref="inputRef"
       @send="send"
       @stop="stopStream"
-      @switch-skill="switchSkill"
     />
   </section>
 
@@ -167,9 +167,8 @@ import {
   currentModel,
   loadAgentConfig,
   currentThinking,
-  currentSkill,
   loadSkills,
-  setSkill,
+  activeSkills,
   nextUid,
 } from "./useAgent.js";
 import { toast } from "../../shared/useToast.js";
@@ -298,18 +297,6 @@ function onDrop(event) {
   inputRef.value?.onDrop(event);
 }
 
-// 切换技能：收菜单、挑文件这些界面动作在 InputBar 里，这里只改对话状态
-function switchSkill(id) {
-  const item = setSkill(id);
-  if (!item) return;
-  // 分隔线只是界面提示：落盘和发给模型的请求都会按 role 过滤掉。
-  // 空对话里还没什么可分隔的，就只靠输入区上方的技能 chip 表达
-  if (messages.value.length) {
-    messages.value.push({ role: "divider", text: `已切换到「${item.name}」` });
-    nextTick(scrollToEnd);
-  }
-}
-
 // 顶栏齿轮：打开模型配置（输入区的模型菜单里也有同一个入口）
 function openSettings() {
   openDialog("agent-settings");
@@ -420,6 +407,8 @@ async function send(retry = false) {
     );
   if (images.length) userMsg.images = images;
   if (files.length) userMsg.files = files;
+  // 这一轮展开了哪几个技能：跟着消息存，回看时才知道当时带了几份知识
+  if (activeSkills.value.length) userMsg.skills = activeSkills.value.slice();
   messages.value.push(userMsg);
   draft.value = "";
   pendingFiles.value = [];
@@ -434,8 +423,8 @@ async function send(retry = false) {
     ts: Date.now(),
     // 这次回答用的模型：气泡下方标出来，切换模型后历史里仍能分清是谁答的
     model: currentModel.value,
-    // 用的哪个技能：脚注是「技能名 · 模型」
-    skill: currentSkill.value,
+    // 这一轮展开了哪几个技能：脚注上标出来
+    skills: activeSkills.value.slice(),
     // 过程流：思考片段和工具调用按发生顺序排。
     // 流式期间实时追加 / 原地更新，回复结束后整块收成一行摘要
     process: [],
@@ -475,11 +464,9 @@ async function send(retry = false) {
         model: currentModel.value,
         // 思考强度：连接里自定义的可选值之一（default = 不发参数）
         thinking: currentThinking.value,
-        // 当前技能：后端按它的 mode 决定 system 尾段和工具集
-        skill: currentSkill.value,
+        // 本轮展开的技能：正文一起塞进 system，工具集恒为全量
+        skills: activeSkills.value.slice(),
         messages: messages.value
-          // 切换技能的分隔线只是界面提示，不发给模型
-          .filter((m) => m.role !== "divider")
           .filter((m) => !m.error && (m.text || (m.images && m.images.length) || (m.files && m.files.length)))
           .map((m) => ({ role: m.role, content: withFileNote(m), images: m.images, uid: m.uid })),
       },
@@ -1273,6 +1260,9 @@ function onEsc(event) {
   position: absolute;
   left: 50%;
   bottom: 10px;
+  /* 有技能条时抬高：技能条是绝对定位浮在输入框上沿的，会往上探 23px，
+     不抬的话这个圆钮正好压在 chip 上 */
+  transition: bottom 0.18s ease;
   margin-left: -13px;
   z-index: 4;
   width: 26px;
@@ -1302,6 +1292,10 @@ function onEsc(event) {
   transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
+.ap-jump.is-above-skills {
+  bottom: 33px;
+}
+
 .ap-jump-enter-from,
 .ap-jump-leave-to {
   opacity: 0;
@@ -1312,7 +1306,10 @@ function onEsc(event) {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  padding: 12px;
+  /* 底部比上面多留一截：技能条是绝对定位浮在输入框上沿的、不占文档流，
+     滚到底时最后一行文字得停在它上面，否则会被压住。
+     48px ≈ 一行技能条（32px）探进消息区的高度（22px）+ 一圈呼吸 */
+  padding: 12px 12px 48px;
   display: flex;
   flex-direction: column;
   /* 一问一答之间留出呼吸：气泡本身不加高，靠消息间距拉开，

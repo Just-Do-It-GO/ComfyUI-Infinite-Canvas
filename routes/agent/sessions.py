@@ -33,7 +33,8 @@ MESSAGE_FIELDS = (
     "results",
     "trace",
     "model",
-    "skill",
+    # 这一轮展开了哪几个技能（输入框里勾的）：气泡上要能回看
+    "skills",
     "ts",
     "uid",
     "error",
@@ -378,9 +379,17 @@ async def save_session(request):
         # 助手这条回复是哪个模型答的：切换模型后历史上仍要标出当时的模型
         if item.get("model"):
             entry["model"] = str(item.get("model"))[:120]
-        # 这条回复用的是哪个技能：脚注上「技能名 · 模型」要能还原
-        if item.get("skill"):
-            entry["skill"] = str(item.get("skill"))[:60]
+        # 这一轮展开了哪些技能（输入框里勾的）：刷新后要能看出当时带了哪几份知识，
+        # 否则回看对话时一条挂了三个技能的消息看起来什么都没挂
+        chosen = item.get("skills")
+        if isinstance(chosen, list):
+            kept_skills = []
+            for name in chosen[:8]:
+                value = str(name or "").strip()[:60]
+                if value:
+                    kept_skills.append(value)
+            if kept_skills:
+                entry["skills"] = kept_skills
         # 生成产物：只有引用，不存图本身
         if item.get("results"):
             cleaned_results = _clean_results(item.get("results"))
@@ -429,9 +438,15 @@ async def save_session(request):
         session["model"] = str(payload.get("model") or "")[:120]
     if "thinking" in payload:
         session["thinking"] = str(payload.get("thinking") or "")[:120]
-    # 这条会话当前用哪个技能：切回来时前端据此恢复
-    if "skill" in payload:
-        session["skill"] = str(payload.get("skill") or "")[:60]
+    # 这条会话当前勾了哪几个技能：切回来时前端据此恢复。
+    # 和消息里的 skills 是两件事：这里是「现在勾着谁」，那里是「那一轮用了谁」
+    if "skills" in payload:
+        chosen = payload.get("skills")
+        session["skills"] = (
+            [str(item)[:60] for item in chosen[:8] if str(item or "").strip()]
+            if isinstance(chosen, list)
+            else []
+        )
     # 被服务商内容审核拒过的图（"uid#序号"）：后端内存里也记一份，
     # 落盘这份是为了进程重启后仍能摘掉它们，不让同一张图再把对话卡死
     if "images_denied" in payload:

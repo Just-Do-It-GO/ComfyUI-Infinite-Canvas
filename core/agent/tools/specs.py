@@ -312,9 +312,11 @@ TOOL_SPECS = [
         "function": {
             "name": "load_skill",
             "description": (
-                "读取当前技能的说明文件。系统提示词里只给了技能的一句话简介，"
+                "读取某个技能的说明文件。系统提示词里只给了技能的一句话简介，"
                 "具体做法都在这份说明里：先不传 file 读 SKILL.md，"
                 "再按它提到的 references/xxx.md 用 file 逐个按需读取。"
+                "skill 传技能 id；「其他可用技能」里的条目必须显式传 id。"
+                "本轮已经展开正文的技能，标题里写着它的 id。"
                 "同一次回答里同一个文件不要重复读。"
             ),
             "parameters": {
@@ -326,7 +328,7 @@ TOOL_SPECS = [
                     },
                     "skill": {
                         "type": "string",
-                        "description": "技能 id 或名称，留空表示当前这条对话用的技能",
+                        "description": "技能 id。留空只在「本轮正好展开了一个技能」时才有效",
                     },
                 },
             },

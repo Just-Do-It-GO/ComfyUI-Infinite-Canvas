@@ -309,8 +309,12 @@ def _with_names(text, files, urls):
     return f"{text}\n\n{note}" if text else note
 
 
-def _build_messages(raw_messages, cfg, use_vision, canvas_id=None, skill=None, skip_images=None):
+def _build_messages(
+    raw_messages, cfg, use_vision, canvas_id=None, active_skills=None, skip_images=None
+):
     """把前端消息列表转成上游格式，并按轮数 / token 预算装填。
+
+    active_skills 是本轮勾上要展开正文的技能；没勾的只进 system 的清单。
 
     返回 (messages, media)：media 是这次真正作为图片发出去的内容，
     [{"slot": 槽位, "name": 文件名, "dataUrl": ...}, …] 按发送顺序。
@@ -318,9 +322,9 @@ def _build_messages(raw_messages, cfg, use_vision, canvas_id=None, skill=None, s
     """
     # system 必须逐字不变：它是前缀缓存的第一段，任何变动都会让缓存失效。
     # 画布快照这种每轮都变的内容一律不进 system，见 _attach_snapshot。
-    # 技能指令是会话级设置，切换技能才会变，可以放在这里
+    # 技能正文跟着勾选走：勾了才展开，没勾的只在清单里留一行
     system = _skills.build_system(
-        _AGENT_COMMON_PROMPT, _AGENT_CANVAS_PROMPT, skill or {}
+        _AGENT_COMMON_PROMPT, _AGENT_CANVAS_PROMPT, active_skills or []
     )
     canvas_ctx = _canvas_context(canvas_id)
     messages = [{"role": "system", "content": system}]

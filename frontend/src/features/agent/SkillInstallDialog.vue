@@ -1,5 +1,5 @@
 <template>
-  <!-- 安装技能：上传后先把包解析出来给用户看，确认名字 / 模式才落盘 -->
+  <!-- 安装技能：上传后先把包解析出来给用户看，确认名字才落盘 -->
   <FloatingWindow v-if="visible" title="安装技能" width="400px" height="auto" tone="chat" @close="close">
     <div class="an">
       <template v-if="!done">
@@ -29,22 +29,6 @@
           <span class="an-label">说明</span>
           <p class="an-desc">{{ stage && stage.skill ? stage.skill.description || "（技能包里没写说明）" : "" }}</p>
         </div>
-        <div class="an-row">
-          <span class="an-label">模式</span>
-          <div class="an-modes">
-            <button
-              v-for="m in SKILL_MODES"
-              :key="m.id"
-              class="an-mode"
-              :class="{ 'is-on': skillMode === m.id }"
-              type="button"
-              @click="skillMode = m.id"
-            >
-              <b>{{ m.label }}</b>
-              <span>{{ m.hint }}</span>
-            </button>
-          </div>
-        </div>
         <div v-if="stage && stage.files && stage.files.length" class="an-row">
           <span class="an-label">文件</span>
           <p class="an-desc">{{ stage.files.join("、") }}</p>
@@ -68,7 +52,7 @@
         <p class="an-desc">已安装「{{ done.name }}」。</p>
         <div class="an-actions">
           <button class="an-btn" type="button" @click="close">稍后</button>
-          <button class="an-btn is-primary" type="button" @click="useInstalled">立即切换</button>
+          <button class="an-btn is-primary" type="button" @click="useInstalled">立即展开</button>
         </div>
       </template>
     </div>
@@ -83,12 +67,11 @@ import { ref } from "vue";
 import FloatingWindow from "../../ui/FloatingWindow.vue";
 import { loadSkills } from "./useAgent.js";
 import { toast } from "../../shared/useToast.js";
-import { SKILL_MODES } from "./utils/skillModes.js";
 import { commitSkill, installSkill } from "./api.js";
 import "./styles/dialog.css";
 
-// 装完之后「立即切换」交给父级：切技能要顺手关掉输入区的菜单、插一条分隔线
-const emit = defineEmits(["switch"]);
+// 装完之后「立即展开」交给父级：那边知道该往勾选列表里塞什么
+const emit = defineEmits(["installed"]);
 
 const fileEl = ref(null);
 const visible = ref(false);
@@ -96,7 +79,6 @@ const busy = ref(false);
 const stage = ref(null); // { token, skill, files }
 const skillName = ref("");
 const skillId = ref("");
-const skillMode = ref("addon");
 const error = ref("");
 const conflict = ref(false);
 const done = ref(null);
@@ -135,7 +117,6 @@ async function onPack(event) {
     stage.value = data;
     skillName.value = data.skill.name || "";
     skillId.value = data.skill.id || "";
-    skillMode.value = data.skill.mode || "addon";
     visible.value = true;
   } catch {
     toast.error("上传失败，请重试");
@@ -155,7 +136,6 @@ async function commit({ force = false, rename = false } = {}) {
         token: stage.value.token,
         id,
         name: skillName.value,
-        mode: skillMode.value,
         force,
       });
     const data = await res.json();
@@ -190,7 +170,7 @@ function close() {
 function useInstalled() {
   const item = done.value;
   close();
-  if (item) emit("switch", item.id);
+  if (item) emit("installed", item.id);
 }
 
 defineExpose({ open });

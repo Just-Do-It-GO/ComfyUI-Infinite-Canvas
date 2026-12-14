@@ -84,42 +84,6 @@
   line-height: 1.5;
 }
 
-.an-modes {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.an-mode {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 9px;
-  border: 1px solid var(--c-line-strong);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--c-text);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-}
-
-.an-mode b {
-  font-size: 12px;
-}
-
-.an-mode span {
-  color: var(--c-muted);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.an-mode.is-on {
-  border-color: var(--c-accent);
-  background: color-mix(in srgb, var(--c-accent) 10%, transparent);
-}
-
 /* 危险操作：跟对话窗一样只靠红字和描边，不铺一块实心红 */
 .an-btn.is-danger {
   border-color: color-mix(in srgb, var(--c-danger) 45%, transparent);

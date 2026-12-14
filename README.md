@@ -6,7 +6,7 @@
 
 前端是 Vue 3 + Vue Flow，后端是一个轻量 aiohttp 扩展，只负责托管页面、读写配置、代理执行与缩略图生成。
 
-画布内自带一个**能动手的 AI 助手**：说一句话就出图，能读画布、查素材库和提示词收藏，也能建节点、改参数、跑工作流；支持安装技能（Skill）切换它的能力与人格。
+画布内自带一个**能动手的 AI 助手**：说一句话就出图，能读画布、查素材库和提示词收藏，也能建节点、改参数、跑工作流；支持安装技能（Skill）给它补上领域知识。
 
 ![ComfyUI 页面右侧的 Infinite-Canvas 悬浮入口](docs/images/entry.png)
 
@@ -28,9 +28,9 @@
 
 - **多模型 + 思考强度**：走的就是 **OpenAI 兼容协议**——各家主流 API（OpenAI、通义 DashScope、DeepSeek、智谱、Kimi…）和**本地部署**的 Strata、llama.cpp、Ollama、LM Studio、vLLM 都能接手，只填 `Base URL` + `API Key` 即可。配置分「连接 + 模型」两层，一个连接下可以挂多个模型；对话框下方按连接分组切换，鼠标停在模型行上可在右侧切思考强度（参数名、可选值、默认档都可改，支持 `reasoning.effort` 这类点号嵌套）
 
-- **对话管理**：左上角对话名点开是对话列表，可新建（先起名字）、改名、删除；每条对话记住当时用的连接、模型和技能，切回去原样恢复
+- **对话管理**：左上角对话名点开是对话列表，可新建（先起名字）、改名、删除；每条对话记住当时用的连接、模型和勾选的技能，切回去原样恢复
 
-- **技能（Skill）**：内置「画布助手」「纯聊天」，也可以从「+ → 安装技能」上传 `.zip` / `.md` 安装外部技能（兼容 Anthropic 技能包格式：`SKILL.md` + `references/`）。三种模式——叠加（追加指令、保留全部工具）、替换（覆盖行为层、可按白名单收窄工具）、纯聊天（不带工具）。敲 `/` 切换，输入框上方显示当前技能；技能正文按需读取，不常驻上下文
+- **技能（Skill）**：从「+ → 安装技能」上传 `.zip` / `.md` 装一份知识包（兼容 Anthropic 技能包格式：`SKILL.md` + `references/`）。技能就是「模型该知道什么」，不影响它能用哪些工具——画布能力恒在。敲 `/` 勾选，勾上的几个这一轮把正文整段展开，没勾的只在系统提示词里留一行简介、由模型自己 `load_skill` 按需读；输入框上方常驻 chip 显示这一轮展开了哪几份，点 × 就撤掉
 
 - **对话体验**：消息悬停显示时间、可一键复制；回复里的代码块带语言标签与复制按钮；滚上去浮出「回到底部」，右侧轮次圆点定位；粘贴整段日志自动折成文件卡片；右下角实时显示上下文用量，点开能看系统提示词 / 工具 / 历史各占多少
 
@@ -200,7 +200,7 @@ git clone https://github.com/YangShu2103/ComfyUI-Infinite-Canvas.git ComfyUI-Inf
 
 4. 想换模型：点对话框下方的模型名，按连接分组选；鼠标停在模型行上还能切思考强度。
 
-5. 想换能力：敲 `/` 选技能，或点输入框左下角「+ → 安装技能」上传 `.zip` / `.md` 技能包，装好后在技能面板里切换。
+5. 想补知识：敲 `/` 勾选技能，或点输入框左下角「+ → 安装技能」上传 `.zip` / `.md` 技能包。勾上的技能这一轮会把正文展开，没勾的模型也会自己按需读取。
 
 ## 推荐搭配：[ComfyUI\_image\_picker](https://github.com/YangShu2103/ComfyUI_image_picker)
 
@@ -284,7 +284,7 @@ ComfyUI-Infinite-Canvas/
 │   └── agent/             #   AI 助手（后端里体量最大的一块，单独成包）
 │       ├── sessions.py    #     会话存储：uid 合并 / revision / 备份
 │       ├── prompt.py      #     system 提示词（通用层 + 画布层 + 纠偏）
-│       ├── skills.py      #     技能包扫描、安装与工具白名单
+│       ├── skills.py      #     技能包扫描、安装与按需读取
 │       └── tools/         #     画布工具
 │           ├── specs.py   #       工具 schema 与名单判定
 │           ├── turn.py    #       回合互斥（同画布同时只允许一条对话）
@@ -320,12 +320,12 @@ ComfyUI-Infinite-Canvas/
 | GET/POST        | `/infinite_canvas/api/keymap`                  | 快捷键键位读写        |
 | GET/POST        | `/infinite_canvas/api/agent/config`            | AI 服务配置读写（Key 不回传明文） |
 | POST            | `/infinite_canvas/api/agent/models`            | 拉取连接下可用的模型列表 |
-| POST            | `/infinite_canvas/api/agent/chat`              | 对话（SSE 流式，可调用画布工具，可指定技能） |
+| POST            | `/infinite_canvas/api/agent/chat`              | 对话（SSE 流式，可调用画布工具，可指定展开哪几个技能） |
 | POST            | `/infinite_canvas/api/agent/stop`              | 停止当前生成（排队中删队列，执行中发中断） |
-| GET             | `/infinite_canvas/api/agent/skills`            | 技能列表（内置 + 已安装） |
+| GET             | `/infinite_canvas/api/agent/skills`            | 技能列表（已安装） |
 | POST            | `/infinite_canvas/api/agent/skills/install`    | 上传技能包并解析（临时目录，不落盘） |
-| POST            | `/infinite_canvas/api/agent/skills/commit`     | 确认安装（改名 / 改模式 / 冲突处理） |
-| GET/PATCH/DELETE | `/infinite_canvas/api/agent/skills/{id}`      | 详情 / 改名改模式 / 删除 |
+| POST            | `/infinite_canvas/api/agent/skills/commit`     | 确认安装（改名 / 冲突处理） |
+| GET/PATCH/DELETE | `/infinite_canvas/api/agent/skills/{id}`      | 详情 / 改名 / 删除 |
 | GET             | `/infinite_canvas/api/agent/skills/{id}/file`  | 读取技能目录内的文件 |
 | POST            | `/infinite_canvas/api/agent/tool-result`       | 前端回传写类工具的执行结果 |
 | GET/POST        | `/infinite_canvas/api/agent/sessions`          | 会话列表 / 新建      |

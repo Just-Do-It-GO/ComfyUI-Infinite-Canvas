@@ -72,44 +72,60 @@
         </template>
       </div>
     </div>
-    <!-- 当前技能：切换技能是对话内的设置变更，不新开会话、不清历史，
-         所以常驻在输入框上方，随时看得见、点 × 就能退回画布助手 -->
-    <div class="ap-skill-bar">
-      <span class="ap-skill-chip" :title="currentSkillItem ? currentSkillItem.description : ''">
-        <svg class="ap-skill-ico" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
-          <path
-            d="M12 3l2.4 5.2 5.6.7-4.1 3.9 1 5.6-4.9-2.7-4.9 2.7 1-5.6L4 8.9l5.6-.7z"
-            fill="currentColor"
-          />
-        </svg>
-        <span class="ap-skill-name">{{ currentSkillItem ? currentSkillItem.name : "画布助手" }}</span>
-        <span v-if="currentSkillItem && !currentSkillItem.builtin" class="ap-skill-mode">
-          {{ modeLabel(currentSkillItem.mode) }}
-        </span>
-        <button
-          v-if="currentSkill !== 'canvas'"
-          class="ap-skill-x"
-          type="button"
-          title="切回画布助手"
-          aria-label="切回画布助手"
-          @click="switchSkill('canvas')"
-        >
-          <svg viewBox="0 0 24 24" width="9" height="9" aria-hidden="true">
-            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-          </svg>
-        </button>
-      </span>
-      <button ref="skillPickEl" class="ap-skill-pick" type="button" @click="toggleSkillMenu">
-        切换技能
-      </button>
-    </div>
     <div class="ap-field">
-      <!-- 输入框里敲 / 弹出来的技能面板：↑↓ 选、回车确认 -->
+      <!-- 本轮展开的技能：勾上就一直生效（不是只发一次），点 × 就撤掉。
+           一个都没勾时整行不出现——技能清单照样发给模型，它需要时会自己用 load_skill 读。
+           入口只有输入框里敲 /（和左下角「+」里的安装），行里不再放按钮：
+           这一行只用来交代「这条对话带着哪些知识」，不该再塞操作。
+           绝对定位浮在输入框上沿、不占文档流：勾选技能时消息区高度一点都不变。
+           出现从下往上滑、消失往下沉进输入框（textarea 在 DOM 里更靠后，会把它盖住） -->
+      <Transition name="ap-skill-drop">
+        <div v-if="activeSkills.length" class="ap-skill-bar">
+          <span
+            v-for="id in activeSkills"
+            :key="id"
+            class="ap-skill-chip"
+            :title="skillById(id) ? skillById(id).description : ''"
+          >
+            <svg class="ap-skill-ico" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
+              <path
+                d="M9 3h6l-1 5 4 3v2H6v-2l4-3zM12 13v8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              />
+            </svg>
+            <span class="ap-skill-name">{{ skillById(id) ? skillById(id).name : id }}</span>
+            <button
+              class="ap-skill-x"
+              type="button"
+              :title="`移除「${skillById(id) ? skillById(id).name : id}」`"
+              aria-label="移除技能"
+              @click="toggleActiveSkill(id)"
+            >
+              <svg viewBox="0 0 24 24" width="9" height="9" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+              </svg>
+            </button>
+          </span>
+        </div>
+      </Transition>
+      <!-- 输入框里敲 / 弹出来的技能面板：↑↓ 选、回车展开 / 收起，可多选。
+           和技能条一样挂在 .ap-field 里、浮在输入框正上方；有技能条时贴着它底边，
+           开着面板时色块被整块盖住，不会露出半截 -->
       <Transition name="ap-pop">
-        <div v-if="skillMenuOpen" ref="skillMenuEl" class="ap-skill-menu" @click.stop>
+        <div
+          v-if="skillMenuOpen"
+          ref="skillMenuEl"
+          class="ap-skill-menu"
+          :class="{ 'is-flush': activeSkills.length }"
+          @click.stop
+        >
           <div class="ap-skill-menu-head">
             <span>选择技能 · 已安装 {{ installedCount }} 个</span>
-            <em>↑↓ 选择 · 回车确认</em>
+            <em>↑↓ 选择 · 回车展开 / 收起 · 可多选</em>
           </div>
           <!-- 列表自己滚，头部不跟着走 -->
           <div ref="skillListEl" class="ap-skill-list">
@@ -117,23 +133,21 @@
               v-for="(s, i) in skills"
               :key="s.id"
               class="ap-skill-item"
-              :class="{ 'is-active': i === skillIndex, 'is-current': s.id === currentSkill }"
+              :class="{
+                'is-active': i === skillIndex,
+                'is-picked': isActive(s.id),
+              }"
               role="button"
               tabindex="0"
-              @click="switchSkill(s.id)"
-              @keydown.enter.prevent="switchSkill(s.id)"
+              @click="onPickSkill(s)"
+              @keydown.enter.prevent="onPickSkill(s)"
               @mouseenter="skillIndex = i"
             >
               <span class="ap-skill-item-top">
                 <b>{{ s.name }}</b>
-                <!-- 模式标签：叠加 / 替换 / 纯聊天，一眼能看出这个技能怎么接管对话。
-                     内置两个自带「内置」，模式是固定的，不再重复标注 -->
-                <i v-if="!s.builtin" class="ap-skill-mode">{{ modeLabel(s.mode) }}</i>
-                <i v-if="s.builtin">内置</i>
-                <i v-if="s.id === currentSkill" class="is-on">使用中</i>
-                <!-- 内置技能没有文件可改，不显示铅笔 -->
+                <!-- 勾上 = 这一轮把它的正文整段塞进 system -->
+                <i v-if="isActive(s.id)" class="is-on">已展开</i>
                 <button
-                  v-if="!s.builtin"
                   class="ap-skill-edit"
                   type="button"
                   title="查看 / 编辑这个技能"
@@ -159,12 +173,13 @@
         </div>
       </Transition>
       <textarea
+        ref="draftEl"
         v-model="draft"
         class="ap-textarea"
         rows="3"
         name="ic-agent-draft"
         autocomplete="off"
-        placeholder="输入消息，敲 / 切换技能，可拖入图片 / 视频 / 音频…"
+        placeholder="输入消息，敲 / 选技能，可拖入图片 / 视频 / 音频…"
         @keydown="onKeydown"
         @paste="onPaste"
       />
@@ -403,35 +418,35 @@
   </footer>
 
   <!-- 安装技能 / 技能详情：两个独立浮窗，各管各的状态，这边只留触发入口 -->
-  <SkillInstallDialog ref="installRef" @switch="switchSkill" />
+  <SkillInstallDialog ref="installRef" @installed="onSkillInstalled" />
   <SkillDetailDialog ref="detailRef" />
 </template>
 
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import {
+  activeSkills,
   currentModel,
   currentProvider,
-  currentSkill,
   currentThinking,
   draft,
   loadAgentConfig,
+  MAX_ACTIVE_SKILLS,
   pendingFiles,
   providerById,
   providers,
   setModel,
-  setSkill,
   setThinking,
   skillById,
   skills,
   streaming,
   thinkingEnabled,
+  toggleActiveSkill,
   usage,
   viewUrlOf,
 } from "./useAgent.js";
 import { toast } from "../../shared/useToast.js";
 import { openDialog } from "../../shared/dialogState.js";
-import { modeLabel } from "./utils/skillModes.js";
 import { textMeta } from "./utils/agentText.js";
 import { uploadMediaAttachment } from "./api.js";
 // 拖资产库 / 画布节点素材进输入区：载荷和画布那边是同一套私有类型
@@ -446,9 +461,9 @@ import "./styles/files.css";
 
 const graph = inject("canvasGraph");
 
-// 发送 / 停止 / 切换技能都会动对话状态（消息列表、落盘、滚动），这些留在父组件，
+// 发送 / 停止都会动对话状态（消息列表、落盘、滚动），这些留在父组件，
 // 这边只负责收附件、收浮层，把动作发出去
-const emit = defineEmits(["send", "stop", "switch-skill"]);
+const emit = defineEmits(["send", "stop"]);
 
 // ---------------------------------------------------------------- 附件（图片 / 视频 / 音频）
 // 图片读成 data URL 随消息发送，配置了视觉模型时上游能直接看图；
@@ -853,11 +868,11 @@ function openSettings() {
 }
 
 // ---------------------------------------------------------------- 技能
-// 技能是对话级设置：切换不新开会话、也不清历史，下一条消息生效。
-// 入口两个：输入框里敲 /（↑↓ 选、回车确认），以及输入框上方的技能 chip。
+// 技能是知识包：勾上的这一轮把正文整段塞进 system，没勾的只在清单里留一行，
+// 模型需要时自己用 load_skill 读。勾选不新开会话、也不清历史，下一条消息生效。
+// 入口两个：输入框里敲 /（↑↓ 选、回车展开 / 收起），以及输入框上方的 chip。
 const skillMenuOpen = ref(false);
 const skillIndex = ref(0);
-const currentSkillItem = computed(() => skillById(currentSkill.value));
 // 列表容器：↑↓ 换选项时要把选中那条滚进视野。技能一多，光换高亮不滚，
 // 用户根本不知道现在选的是哪一个
 const skillListEl = ref(null);
@@ -876,27 +891,30 @@ function scrollSkillIntoView() {
 }
 
 function openSkillMenu() {
-  const at = skills.value.findIndex((item) => item.id === currentSkill.value);
+  // 打开时先落到「第一个已勾的」，没有就从头开始
+  const at = skills.value.findIndex((item) => activeSkills.value.includes(item.id));
   skillIndex.value = Math.max(0, at);
   skillMenuOpen.value = true;
   // 面板是 v-if 现挂的，DOM 还没出来：等一帧再滚，
-  // 否则技能多的时候打开面板看不到「使用中」那一条
+  // 否则技能多的时候打开面板看不到已经勾上的那几条
   nextTick(scrollSkillIntoView);
 }
 
-function toggleSkillMenu() {
-  if (skillMenuOpen.value) {
-    skillMenuOpen.value = false;
-    return;
+const draftEl = ref(null);
+
+// 面板里点条目：勾上 / 取消勾选。面板不关，方便连着勾几个
+function onPickSkill(item) {
+  if (!item) return;
+  if (toggleActiveSkill(item.id) === "max") {
+    toast.info(`最多同时展开 ${MAX_ACTIVE_SKILLS} 个技能`);
   }
-  openSkillMenu();
+  // 点条目会把焦点从输入框拿走，面板又不关：勾完几个接着打字得先点回来，
+  // 所以勾完就把焦点还回去
+  draftEl.value?.focus();
 }
 
-// 真正的切换（落盘、插分隔线、滚到底）在父组件里：这边只收菜单，把 id 发出去
-function switchSkill(id) {
-  skillMenuOpen.value = false;
-  plusOpen.value = false;
-  emit("switch-skill", id);
+function isActive(id) {
+  return activeSkills.value.includes(id);
 }
 
 // ---------------------------------------------------------------- 安装技能 / 技能详情
@@ -915,8 +933,13 @@ function openSkillDetail(id) {
   detailRef.value?.open(id);
 }
 
-// 面板头部「已安装 N 个」：只数外部技能，内置的画布助手 / 纯聊天不算装进来的
-const installedCount = computed(() => skills.value.filter((item) => !item.builtin).length);
+/** 刚装完点「立即展开」：直接勾上，省得再去面板里找一遍 */
+function onSkillInstalled(id) {
+  if (id && !activeSkills.value.includes(id)) toggleActiveSkill(id);
+}
+
+// 面板头部「已安装 N 个」：技能全是用户装的，没有内置的那两个了
+const installedCount = computed(() => skills.value.length);
 
 // ---------------------------------------------------------------- 上下文用量
 // 后端每轮请求前推一次 { prompt, limit, parts }；还没跑过任何一轮时按配置里的
@@ -972,7 +995,7 @@ function onKeydown(event) {
     if (event.key === "Enter" && !event.isComposing) {
       event.preventDefault();
       const item = skills.value[skillIndex.value];
-      if (item) switchSkill(item.id);
+      if (item) onPickSkill(item);
       return;
     }
   }
@@ -992,13 +1015,12 @@ function onKeydown(event) {
 // 点外面收起：以前集中在父组件的 onDocPointerDown 里按 class 判断，现在是每层自己盯自己
 const plusWrapEl = ref(null);
 const skillMenuEl = ref(null);
-const skillPickEl = ref(null);
 const usageWrapEl = ref(null);
 const mswEl = ref(null);
 
 useOutsideClose(plusWrapEl, plusOpen, () => (plusOpen.value = false));
-// 技能面板的触发按钮（「切换技能」）和面板本身不在同一个容器里，两个都算「里面」
-useOutsideClose([skillMenuEl, skillPickEl], skillMenuOpen, () => (skillMenuOpen.value = false));
+// 技能面板只由「输入框里敲 /」打开，没有触发按钮，只盯面板自己
+useOutsideClose(skillMenuEl, skillMenuOpen, () => (skillMenuOpen.value = false));
 useOutsideClose(usageWrapEl, usageOpen, () => (usageOpen.value = false));
 // 思考强度气泡是 Teleport 到 body 的，在气泡上按下不算「点外面」（模板里 @pointerdown.stop）
 useOutsideClose(mswEl, modelMenuOpen, closeModelMenu);
@@ -1079,6 +1101,9 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  /* 技能条浮在输入框上沿时会往这边探 23px，附件行离输入框只有 8px，
+     不加这一截下沿会被它压住。写成常量——勾不勾技能都一样，不会跳 */
+  margin-bottom: 18px;
 }
 
 .ap-pending-item {
@@ -1315,6 +1340,12 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   font-size: 13px;
   line-height: 1.6;
   outline: none;
+  /* 外阴影：技能行贴在它上面时，靠这层阴影把输入框「抬」到色块前面。
+     上面那层必须往上投（负 y）——只往下投的话，正好被贴着它的技能行盖住，
+     接缝处还是一条平线，看不出前后。下面那层负责把输入框从面板上托起来 */
+  box-shadow:
+    0 -3px 12px -4px var(--c-shadow),
+    0 10px 24px -12px var(--c-shadow);
   transition: border-color 0.15s;
 }
 
@@ -1785,25 +1816,71 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
 }
 
 /* ------------------------------------------------------------ 技能 chip / 面板 */
-/* 输入框上方常驻一行：左边是当前技能（可点 × 切回），右边是切换入口 */
+/* 输入框上方的一块「附加贴片」：勾了技能才出现，一个都没勾时整行 v-if 掉。
+   **绝对定位、不占文档流**——勾选技能时消息区高度一点不变，不会把对话面板顶上去。
+   bottom: 100% 是相对 .ap-field（输入框）算的，所以它永远贴在输入框上沿。
+   左右各收 12px 正好是输入框的圆角半径，底边压在顶部直线段上，两侧圆弧绕在外面，
+   不会出现弧形缺口。只留上圆角、底部直角，是「从输入框上长出来的一层」。
+   底色用文字色兑 6% 到底色上：暗色主题文字是白的、底色被提亮，亮色主题文字是黑的、
+   底色被压暗，两套主题都朝「从面板背景里浮出来」的方向走，不用为它单开一个令牌。
+   不画边框：有边框就又变成第二个输入框了 */
 .ap-skill-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 100%;
   display: flex;
+  /* 强制一行、横着滚：条子高度一旦随技能数量变，它往上探进消息区的高度也跟着变，
+     下面给消息区留的那 48px 就不够用了。固定 33px 高，怎么勾都不会压到文字 */
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
-  padding: 0 2px;
+  gap: 6px 8px;
+  padding: 5px 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 10px 10px 0 0;
+  background: color-mix(in srgb, var(--c-text) 6%, var(--c-surface-3));
+  scrollbar-width: none;
 }
 
+/* 滚动条不显示：这一条只有 33px 高，出现横条会把 chip 挤扁。
+   内容超了会看到最后一条被切掉一半，本身就是「还能往右滚」的提示 */
+.ap-skill-bar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 出现从下往上滑到位，消失再往下沉回去。
+   沉下去那半程会被 textarea 盖住（它在 DOM 里更靠后、又是不透明底色），
+   看上去就是「缩回输入框里」，而不是浮在半空淡出 */
+.ap-skill-drop-enter-active,
+.ap-skill-drop-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.ap-skill-drop-enter-from,
+.ap-skill-drop-leave-to {
+  opacity: 0;
+  transform: translateY(100%);
+}
+
+/* 虚线框 + 无底色：这是「临时展开的知识」而不是对话身份，
+   和右边实心的入口按钮拉开层次 */
 .ap-skill-chip {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
-  max-width: 72%;
+  max-width: 42%;
   padding: 3px 7px;
-  border: 1px solid var(--c-line-strong);
+  border: 1px dashed color-mix(in srgb, var(--c-accent) 45%, transparent);
   border-radius: 999px;
-  background: var(--c-surface-3);
+  background: transparent;
   color: var(--c-text);
   font-size: 11.5px;
+}
+
+.ap-skill-chip .ap-skill-ico {
+  opacity: 0.75;
 }
 
 .ap-skill-ico {
@@ -1835,25 +1912,9 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   color: var(--c-text);
 }
 
-.ap-skill-pick {
-  margin-left: auto;
-  padding: 3px 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--c-muted);
-  font-family: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.ap-skill-pick:hover {
-  background: var(--c-hover);
-  color: var(--c-text);
-}
-
 /* 敲 / 弹出的技能面板：浮在输入框正上方，和加号菜单同一套视觉。
-   这里不滚：头部要一直停在顶上，只让下面的列表滚 */
+   这里不滚：头部要一直停在顶上，只让下面的列表滚。
+   挂在外壳（.ap-field）上而不是技能行上：技能行没勾技能时不存在，面板不能依赖它 */
 .ap-skill-menu {
   position: absolute;
   left: 0;
@@ -1865,6 +1926,12 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   border-radius: 12px;
   background: var(--c-surface);
   box-shadow: 0 14px 34px var(--c-shadow);
+}
+
+/* 有技能行时它和输入框是贴死的（中间没有 8px），面板底边要跟着挪到输入框顶边，
+   否则会把技能行的下沿露出 8px 一条，看着像面板没盖严 */
+.ap-skill-menu.is-flush {
+  bottom: 100%;
 }
 
 /* 技能列表：技能一多就自己滚，头部（选择技能 · 已安装 N 个）不动 */
@@ -1906,6 +1973,11 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   background: var(--c-hover);
 }
 
+/* 已经挂上的：左侧一道竖条，扫一眼就知道勾了哪几条 */
+.ap-skill-item.is-picked {
+  box-shadow: inset 2px 0 0 var(--c-accent);
+}
+
 .ap-skill-item-top {
   display: flex;
   align-items: center;
@@ -1940,19 +2012,7 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   font-size: 10px;
 }
 
-/* 模式标签：叠加 / 替换 / 纯聊天。列表行和输入框上方的 chip 共用 */
-.ap-skill-mode {
-  flex: none;
-  padding: 0 5px;
-  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
-  border-radius: 5px;
-  color: var(--c-muted);
-  font-style: normal;
-  font-size: 10px;
-  line-height: 14px;
-  white-space: nowrap;
-}
-
+/* 已展开：强调色，扫一眼就知道这一轮带了哪几份知识 */
 .ap-skill-item-top i.is-on {
   color: var(--c-accent);
 }

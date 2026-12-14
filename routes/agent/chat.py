@@ -68,6 +68,29 @@ def _client_gone(request):
     return getattr(request, "transport", "unknown") is None
 
 
+def _pick_skills(raw):
+    """本轮展开的技能：用户在输入框里用 / 勾上的那几个。
+
+    去重、最多 8 个（再多 system 会明显变长）。id 拼错或技能已被删掉的
+    静默跳过——不能因为勾了个失效的技能让整条消息发不出去。
+
+    没勾就是空列表，这是合法状态：技能清单照样发给模型，它按需用 load_skill 读。
+    """
+    picked = []
+    seen = set()
+    if not isinstance(raw, list):
+        return picked
+    for item in raw[:8]:
+        sid = str(item or "").strip()
+        if not sid or sid in seen:
+            continue
+        seen.add(sid)
+        skill = _skills.get_skill(sid)
+        if skill:
+            picked.append(skill)
+    return picked
+
+
 # 上游不支持 stream_options 的（400 报 unknown field）记在这里，之后不再带这个参数。
 # 键是 base_url，一个进程里试一次就够
 _NO_STREAM_USAGE = set()
@@ -352,11 +375,11 @@ async def agent_chat(request):
     canvas_id = str(payload.get("canvas") or _DEFAULT_CANVAS)[:120]
     # 让 inspect / generate 这些工具读到同一张画布的快照
     _current_canvas.set(canvas_id)
-    # 技能是会话级设置：切换技能只是换 system 的尾段和工具集，不清历史、不新开会话。
-    # 技能被删掉了就退回画布助手，不能让整条对话发不出去
-    skill = _skills.resolve_skill(payload.get("skill"))
-    # load_skill 工具靠这个知道该读哪个技能；顺便重置「本次已读」
-    _skills.begin_turn(skill["id"])
+    # 技能是知识包：勾上的几个这一轮展开正文，没勾的只出现在清单里。
+    # 勾错了 / 技能被删了都只是少一份知识，不该让整条对话发不出去
+    active = _pick_skills(payload.get("skills"))
+    # load_skill 不传 skill 时靠它兜底；顺便重置「本次已读」
+    _skills.begin_turn([item["id"] for item in active])
 
     def sse(obj):
         # 必须是 bytes：aiohttp 的 StreamResponse.write() 只收 bytes / bytearray / memoryview，
@@ -386,7 +409,12 @@ async def agent_chat(request):
     def build():
         # 每次重建都要重新读一遍被拒记录：重试前刚刚记过一批
         return _build_messages(
-            raw_messages, cfg, use_vision, canvas_id, skill, skip_images=_rejected_of(session_id)
+            raw_messages,
+            cfg,
+            use_vision,
+            canvas_id,
+            active,
+            skip_images=_rejected_of(session_id),
         )
 
     # prepare 之前的任何异常都直接以 JSON 错误返回，避免前端拿到空流
@@ -470,8 +498,8 @@ async def agent_chat(request):
     # 没标记 = 一个参数都不带，完全走上游模型自己的默认行为
     thinking_on = model in (cfg.get("thinking_models") or [])
     thinking_path = ""
-    # 这次发给上游的工具集由技能决定：chat 模式是空列表（连 tools 参数都不发）
-    specs = _skills.tools_for_skill(skill)
+    # 工具集恒为全量：技能只是知识包，不决定这一轮能用什么
+    specs = _agent_tools.tool_specs()
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             rounds = max(1, min(int(cfg.get("tool_rounds") or _agent_tools.MAX_TOOL_ROUNDS), 50))

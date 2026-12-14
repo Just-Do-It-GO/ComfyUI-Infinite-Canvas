@@ -1,20 +1,20 @@
-"""技能（skill）包：内置「画布助手 / 纯聊天」，外加 data/skills/<id>/SKILL.md 的外部技能。
+"""技能（skill）包：data/skills/<id>/SKILL.md，一份可被模型按需读取的知识包。
 
-组装请求时的层级约定：
-- system = 画布基础指令（恒在） + 当前技能指令
-- tools  = 画布基础工具（恒在） ∪ 技能额外工具
+组装请求时的层级约定——技能不参与这两层的构造：
+- system = 通用层 + 画布层（恒在）+ 其余技能清单 + 本轮展开的技能正文
+- tools  = 全部工具（恒在）
 
-技能三种 mode：
-- addon：只追加指令，工具全量（默认；画布能力永不丢）
-- replace：覆盖行为层，可用 tools 白名单收窄工具
-- chat：replace + 空工具集，请求里连 tools 参数都不发
+技能没有「模式」：它只回答「模型该知道什么」，不决定「这一轮能用哪些工具」。
+「不给工具」「只准用这几个」是会话级的事，不该塞进一个知识包里。
+
+展开规则：
+- 用户这一轮勾上的技能，正文整段拼进 system（明确勾了就是要这份能力）
+- 没勾的只在清单里留一行 id + 简介，模型需要时用 load_skill 读
+- 清单顺序按 id 固定：system 是前缀缓存的第一段，顺序一变整段失效
 
 技能包结构（兼容 Anthropic 的 SKILL.md 格式）：
-    data/skills/<id>/SKILL.md      frontmatter: name / description / mode / tools
+    data/skills/<id>/SKILL.md      frontmatter: name / description
     data/skills/<id>/references/*  按需读取的参考资料
-
-技能正文只在选中时进 system：当前技能的 SKILL.md 正文拼在 system 尾段，切技能即换掉；
-references/ 这类按需材料不进 system，模型用 load_skill 工具读。
 """
 
 import contextvars
@@ -29,41 +29,6 @@ import zipfile
 
 from ..paths import _data_dir
 
-# 内置技能：由代码提供，不可覆盖、不可删除
-BUILTIN_IDS = {"canvas", "chat"}
-BUILTIN_SKILLS = [
-    {
-        "id": "canvas",
-        "name": "画布助手",
-        # 空正文：基础指令里已经写全了画布规范
-        "description": "操作画布：建节点、连线、填参数、跑工作流、生成内容",
-        "mode": "addon",
-        "tools": [],
-        "body": "",
-        "builtin": True,
-        "dir": "",
-    },
-    {
-        "id": "chat",
-        "name": "纯聊天",
-        "description": "不碰画布、不调工具，只做问答与写作",
-        "mode": "chat",
-        "tools": [],
-        # 画布层已经整段不发了，这里只补一句「没有工具」，
-        # 免得模型顺着上一轮的记忆说「我来建节点」
-        "body": (
-            "## 不操作画布\n"
-            "本次对话没有提供任何画布工具：不要承诺建节点 / 连线 / 跑工作流，"
-            "也不要描述工具调用过程。\n"
-            "用户如果真的需要操作画布，告诉他把技能切回「画布助手」。"
-        ),
-        "builtin": True,
-        "dir": "",
-    },
-]
-
-_MODES = ("addon", "replace", "chat")
-
 # 单包体积 / 文件数上限：技能包只是提示词和参考资料，不该有几十 MB 的东西
 MAX_PACK_BYTES = 5 * 1024 * 1024
 # 解压后的总量：png 参考图会膨胀，但也不能无限，防 zip 炸弹
@@ -75,20 +40,25 @@ ALLOWED_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".png"}
 # 单个文件读给模型的上限：SKILL.md 正文可能很长，截断比撑爆上下文好
 MAX_READ_CHARS = 40000
 
-# 待确认的安装（上传解到临时目录，用户在前端确认名字 / mode 后再整体搬入）
+# 待确认的安装（上传解到临时目录，用户在前端确认名字后再整体搬入）
 _STAGED = {}
 _STAGE_TTL = 30 * 60
 
-# 当前请求正在用的技能：由 routes/agent.py 在 agent_chat 里设置，
-# load_skill 工具拿不到请求参数，靠它知道该读哪个技能
-_active_skill = contextvars.ContextVar("infinite_canvas_active_skill", default="canvas")
+# 本轮展开了哪几个技能：由 routes/agent 在 agent_chat 里设置。
+# load_skill 拿不到请求参数，不传 skill 时靠它兜底
+_active_skills = contextvars.ContextVar("infinite_canvas_active_skills", default=())
 # 本次请求已经读过的文件：同一次回答里不重复读同一个 reference
 _read_seen = contextvars.ContextVar("infinite_canvas_skill_reads", default=None)
 
 
-def begin_turn(skill_id):
-    """每次对话请求开始时调用：记住当前技能，并重置「已读」记录"""
-    _active_skill.set(_safe_id(skill_id) or "canvas")
+def begin_turn(skill_ids):
+    """每次对话请求开始时调用：记住本轮展开了哪几个技能，并重置「已读」记录"""
+    ids = []
+    for item in skill_ids or []:
+        sid = _safe_id(item)
+        if sid and sid not in ids:
+            ids.append(sid)
+    _active_skills.set(tuple(ids))
     _read_seen.set(set())
 
 
@@ -133,13 +103,6 @@ def _parse_frontmatter(text):
     return meta, raw[match.end():]
 
 
-def _tools_of(meta):
-    """tools / allowed-tools 都认，逗号或空格分隔的字符串也能用"""
-    raw = meta.get("tools") or meta.get("allowed-tools") or meta.get("allowed_tools") or ""
-    items = raw if isinstance(raw, list) else re.split(r"[,，\s]+", str(raw))
-    return [str(item).strip().strip("'\"") for item in items if str(item).strip().strip("'\"")]
-
-
 def _first_heading(body):
     for line in (body or "").splitlines():
         text = line.strip()
@@ -158,12 +121,7 @@ def _first_para(body):
     return ""
 
 
-def _mode_of(meta):
-    mode = str(meta.get("mode") or "").strip().lower()
-    return mode if mode in _MODES else "addon"
-
-
-def _read_dir(path, builtin=False):
+def _read_dir(path):
     """读一个技能目录；没有 SKILL.md 就不是技能目录"""
     file_path = os.path.join(path, "SKILL.md")
     if not os.path.isfile(file_path):
@@ -179,10 +137,7 @@ def _read_dir(path, builtin=False):
         "id": sid,
         "name": str(meta.get("name") or "").strip() or _first_heading(body) or sid,
         "description": str(meta.get("description") or "").strip() or _first_para(body),
-        "mode": _mode_of(meta),
-        "tools": _tools_of(meta),
         "body": body,
-        "builtin": builtin,
         "dir": path,
     }
 
@@ -193,16 +148,12 @@ def _public(skill):
         "id": skill["id"],
         "name": skill["name"],
         "description": skill["description"],
-        "mode": skill["mode"],
-        "tools": skill["tools"],
-        "builtin": bool(skill.get("builtin")),
     }
 
 
 def list_skills():
-    """内置在前，外部技能按名字排"""
-    items = [_public(item) for item in BUILTIN_SKILLS]
-    builtin_count = len(items)
+    """已装的技能，按名字排（名字一样再按 id，顺序必须稳定）"""
+    items = []
     try:
         names = sorted(os.listdir(_skills_dir()))
     except OSError:
@@ -218,30 +169,21 @@ def list_skills():
         if skill is None:
             continue
         items.append(_public(skill))
-    items[builtin_count:] = sorted(items[builtin_count:], key=lambda item: item["name"].lower())
-    return items
+    return sorted(items, key=lambda item: (item["name"].lower(), item["id"]))
 
 
 def get_skill(skill_id):
     sid = _safe_id(skill_id)
     if not sid:
         return None
-    for item in BUILTIN_SKILLS:
-        if item["id"] == sid:
-            return dict(item)
     path = os.path.join(_skills_dir(), sid)
     if not os.path.isdir(path):
         return None
     return _read_dir(path)
 
 
-def resolve_skill(skill_id):
-    """取技能，取不到退回画布助手：技能被删了也不该让整条对话发不出去"""
-    return get_skill(skill_id) or dict(BUILTIN_SKILLS[0])
-
-
 def skill_detail(skill_id):
-    """管理界面用的详情：正文 + 目录里的文件清单（内置技能没有文件）"""
+    """管理界面用的详情：正文 + 目录里的文件清单"""
     skill = get_skill(skill_id)
     if skill is None:
         return None
@@ -269,23 +211,17 @@ def skill_detail(skill_id):
     return detail
 
 
-def update_skill(skill_id, name=None, mode=None):
-    """改已装技能的名字 / mode：直接改写 SKILL.md 的 frontmatter"""
+def update_skill(skill_id, name=None):
+    """改已装技能的名字：直接改写 SKILL.md 的 frontmatter"""
     sid = _safe_id(skill_id)
     if not sid:
         return False, {"error": "缺少技能 id"}
-    if sid in BUILTIN_IDS:
-        return False, {"error": "内置技能不能修改"}
     skill = get_skill(sid)
     if skill is None or not skill.get("dir"):
         return False, {"error": "技能不存在"}
     updates = {}
     if name is not None and str(name).strip():
         updates["name"] = str(name).strip()[:60]
-    if mode:
-        if mode not in _MODES:
-            return False, {"error": f"未知模式「{mode}」"}
-        updates["mode"] = mode
     if not updates:
         return False, {"error": "没有要改的内容"}
     _write_frontmatter(os.path.join(skill["dir"], "SKILL.md"), updates)
@@ -297,55 +233,59 @@ def update_skill(skill_id, name=None, mode=None):
 
 # ---------------------------------------------------------------- 组装请求
 
-def build_system(common, canvas, skill):
-    """system = 通用层 +（带工具的技能才加）画布层 + 当前技能指令
+def build_system(common, canvas, active=None):
+    """system = 通用层 + 画布层 + 其余技能清单 + 本轮展开的技能正文
 
-    chat 模式没有工具，画布规范整段不发：省下约 1.9k token，
-    也避免「用函数工具操作画布」和「本次没有任何工具」自相矛盾。
+    画布层恒在：技能不再有「纯聊天」这种能把它整段摘掉的模式，
+    工具也恒为全量，所以这里没有任何条件分支。
+
+    active 是用户这一轮勾上的技能：正文整段展开——明确勾了就是要这份能力，
+    不能指望模型自己再去 load 一遍。
+
+    没勾的技能只在清单里占一行，顺序按 id 固定：system 是前缀缓存的第一段，
+    顺序一变整段失效，所以这里绝不能按「最近使用」之类的动态顺序排。
     """
-    parts = [str(common or "").strip()]
-    if (skill.get("mode") or "addon") != "chat":
-        parts.append(str(canvas or "").strip())
-    body = str(skill.get("body") or "").strip()
-    if body:
-        parts.append(f"# 当前技能：{skill.get('name') or skill.get('id')}\n{body}")
+    parts = [str(common or "").strip(), str(canvas or "").strip()]
+
+    # 同一个技能只展开一次：调用方漏了去重也不会把正文贴两遍
+    expanded = []
+    seen = set()
+    for item in active or []:
+        if not item:
+            continue
+        sid = str(item.get("id") or "")
+        if sid and sid in seen:
+            continue
+        if sid:
+            seen.add(sid)
+        expanded.append(item)
+
+    # 其余已装技能：一行 id + 简介
+    others = []
+    for item in sorted(list_skills(), key=lambda row: str(row.get("id") or "")):
+        if item.get("id") in seen:
+            continue
+        desc = " ".join(str(item.get("description") or "").split())
+        if not desc:
+            continue
+        others.append(f"- {item['id']}：{desc[:120]}")
+    if others:
+        parts.append(
+            "# 其他可用技能\n"
+            "下面这些技能这次没有展开，需要时先用 load_skill（传 skill 和 file）"
+            "读它的 SKILL.md，再按里面提到的 references 逐个读：\n" + "\n".join(others)
+        )
+
+    # 展开的正文放在最后：前面那段（通用层 + 画布层 + 清单）越稳定，前缀缓存越有效
+    for item in expanded:
+        body = str(item.get("body") or "").strip()
+        if not body:
+            continue
+        # 标题里带上 id：正文里提到 references/xxx.md 时，模型得知道拿哪个 id 去 load
+        parts.append(
+            f"# 技能：{item.get('name') or item.get('id')}（id: {item.get('id')}）\n{body}"
+        )
     return "\n\n".join(part for part in parts if part)
-
-
-def tools_for_skill(skill):
-    """按 mode 决定这次发给上游的工具集；返回 [] 表示连 tools 参数都不发"""
-    from . import tools as agent_tools
-
-    mode = skill.get("mode") or "addon"
-    if mode == "chat":
-        return []
-    if mode == "replace":
-        wanted = skill.get("tools") or []
-        if wanted:
-            # load_skill 不跟着白名单走：它负责读 references / 其它技能，
-            # 被白名单挡掉的话「按需翻参考资料」的技能在 replace 模式下会静默失灵
-            specs = agent_tools.tool_specs(set(wanted) | {"load_skill"})
-            # 白名单里拼错或已改名的工具会被静默过滤：只在日志里留一次，别每轮刷屏
-            known = {spec["function"]["name"] for spec in specs}
-            _warn_unknown_tools(skill, sorted(set(wanted) - known))
-            return specs
-    # addon / replace 没写白名单：工具全量
-    return agent_tools.tool_specs()
-
-
-# 已经提示过的「白名单里有未知工具」，避免每次请求都刷一遍控制台
-_warned_tools = set()
-
-
-def _warn_unknown_tools(skill, unknown):
-    if not unknown:
-        return
-    key = (skill.get("id"), tuple(unknown))
-    if key in _warned_tools:
-        return
-    _warned_tools.add(key)
-    name = skill.get("name") or skill.get("id")
-    print(f"[Infinite-Canvas] 技能「{name}」的 tools 白名单里有未知工具：{', '.join(unknown)}")
 
 
 def _file_in_dir(directory, target):
@@ -359,19 +299,26 @@ def _file_in_dir(directory, target):
 
 def read_skill_file(name, rel):
     """load_skill 工具的实现：读 SKILL.md 或某个 reference"""
-    skill = None
-    if str(name or "").strip():
-        skill = get_skill(name)
+    wanted = str(name or "").strip()
+    if wanted:
+        skill = get_skill(wanted)
         if skill is None:
-            available = "、".join(item["id"] for item in list_skills())
-            return False, {"error": f"没有技能「{name}」，现有技能：{available}"}
+            # 模型有时会把标题里的显示名当 id 传（标题写的是「名字（id: xxx）」）：
+            # 按名字兜一次，省一轮「没有技能 X」的重试
+            hit = next((item for item in list_skills() if item["name"] == wanted), None)
+            if hit:
+                skill = get_skill(hit["id"])
+        if skill is None:
+            available = "、".join(item["id"] for item in list_skills()) or "（还没装任何技能）"
+            return False, {"error": f"没有技能「{wanted}」，现有技能：{available}"}
     else:
-        skill = resolve_skill(_active_skill.get())
-
-    if skill.get("builtin") and not skill.get("dir"):
-        return False, {
-            "error": f"「{skill['name']}」是内置技能，没有额外的说明文件可读",
-        }
+        # 没传 id：只有本轮正好展开了一个技能时才敢猜。多个就让模型说清楚是哪个，
+        # 猜错会把 A 技能的 reference 当成 B 的读出来
+        active = [item for item in (get_skill(sid) for sid in _active_skills.get()) if item]
+        if len(active) != 1:
+            ids = "、".join(item["id"] for item in active) or "（本轮没有展开技能）"
+            return False, {"error": f"要读哪个技能？请用 skill 传 id。本轮展开的：{ids}"}
+        skill = active[0]
 
     directory = skill["dir"]
     target = str(rel or "").strip() or "SKILL.md"
@@ -425,7 +372,7 @@ def skill_file(skill_id, rel):
         return False, {"error": "技能不存在"}
     directory = skill.get("dir") or ""
     if not directory:
-        return False, {"error": f"「{skill['name']}」是内置技能，没有文件可看"}
+        return False, {"error": "技能目录不存在"}
     path = _file_in_dir(directory, rel)
     if path is None:
         return False, {"error": "只能读技能目录里的文件"}
@@ -505,9 +452,6 @@ def _stage_from_text(text, suggested_id):
             "id": suggested_id,
             "name": str(meta.get("name") or "").strip() or _first_heading(body) or suggested_id,
             "description": str(meta.get("description") or "").strip() or _first_para(body),
-            "mode": _mode_of(meta),
-            "tools": _tools_of(meta),
-            "builtin": False,
         },
     }
 
@@ -583,15 +527,12 @@ def _stage_from_zip(raw, suggested_id):
             "id": suggested_id,
             "name": str(meta.get("name") or "").strip() or _first_heading(body) or suggested_id,
             "description": str(meta.get("description") or "").strip() or _first_para(body),
-            "mode": _mode_of(meta),
-            "tools": _tools_of(meta),
-            "builtin": False,
         },
     }, None
 
 
 def stage_skill(raw, filename):
-    """上传第一步：解到临时目录并解析出 name / description / mode，等用户确认"""
+    """上传第一步：解到临时目录并解析出 name / description，等用户确认"""
     _purge_staged()
     if len(raw) > MAX_PACK_BYTES:
         return False, {"error": "技能包太大了（上限 5MB）"}
@@ -623,13 +564,17 @@ def stage_skill(raw, filename):
 
 
 def _write_frontmatter(path, updates):
-    """用户在前端改过名字 / mode：写回 SKILL.md 的 frontmatter"""
+    """用户在前端改过名字：写回 SKILL.md 的 frontmatter"""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             text = handle.read()
     except OSError:
         return
     meta, body = _parse_frontmatter(text)
+    # 老版本写在 frontmatter 里的 mode / tools 已经没有意义了，顺手清掉：
+    # 留着会让后来读这个文件的人以为它还管用
+    for legacy in ("mode", "tools", "allowed-tools", "allowed_tools"):
+        meta.pop(legacy, None)
     meta.update(updates)
     lines = ["---"]
     for key, value in meta.items():
@@ -644,16 +589,14 @@ def _write_frontmatter(path, updates):
         pass
 
 
-def commit_skill(token, skill_id="", name="", mode="", force=False):
-    """上传第二步：确认名字 / mode 后整体搬进 data/skills/<id>"""
+def commit_skill(token, skill_id="", name="", force=False):
+    """上传第二步：确认名字后整体搬进 data/skills/<id>"""
     staged = _STAGED.get(token)
     if not staged:
         return False, {"error": "安装会话已失效，请重新上传"}
     final_id = _safe_id(skill_id) or staged["skill"]["id"]
     if not final_id:
         return False, {"error": "技能 id 不能为空"}
-    if final_id in BUILTIN_IDS:
-        return False, {"error": f"「{final_id}」是内置技能，不能覆盖"}
 
     target = os.path.join(_skills_dir(), final_id)
     if os.path.isdir(target):
@@ -666,11 +609,10 @@ def commit_skill(token, skill_id="", name="", mode="", force=False):
             }
         shutil.rmtree(target, ignore_errors=True)
 
-    final_mode = mode if mode in _MODES else staged["skill"]["mode"]
     final_name = str(name or "").strip() or staged["skill"]["name"]
     _write_frontmatter(
         os.path.join(staged["dir"], "SKILL.md"),
-        {"name": final_name, "mode": final_mode},
+        {"name": final_name},
     )
 
     try:
@@ -691,8 +633,6 @@ def remove_skill(skill_id):
     sid = _safe_id(skill_id)
     if not sid:
         return False, {"error": "缺少技能 id"}
-    if sid in BUILTIN_IDS:
-        return False, {"error": "内置技能不能删除"}
     target = os.path.join(_skills_dir(), sid)
     if not os.path.isdir(target):
         return False, {"error": "技能不存在"}

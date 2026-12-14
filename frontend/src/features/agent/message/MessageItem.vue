@@ -1,10 +1,6 @@
 <template>
   <div class="ap-msg" :class="`is-${msg.role}`" :data-msg-i="index">
-  <!-- 切换技能：只在消息流里插一条分隔线，不是真消息（不落盘、不发给模型） -->
-  <div v-if="msg.role === 'divider'" class="ap-divider">
-    <span>{{ msg.text }}</span>
-  </div>
-  <div v-if="msg.role !== 'divider' && hasBubble(msg)" class="ap-bubble" :class="{ 'is-error': msg.error }">
+  <div v-if="hasBubble(msg)" class="ap-bubble" :class="{ 'is-error': msg.error }">
     <!-- 附件缩略图：点开走系统里的全屏预览，和产物是同一套缩放 / 拖动；
          拖到画布时用统一的堆叠拖拽影像，和素材库 / 产物卡一样 -->
     <div v-if="attachmentItems(msg).length" class="ap-attachments">
@@ -77,6 +73,23 @@
           {{ f.name }}
         </button>
       </template>
+    </div>
+    <!-- 这一轮展开了哪几个技能：只做记录，点不了。
+         技能后来被删了就直接显示 id -->
+    <div v-if="msg.role === 'user' && msg.skills && msg.skills.length" class="ap-msg-skills">
+      <span class="ap-msg-skills-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="10" height="10">
+          <path
+            d="M9 3h6l-1 5 4 3v2H6v-2l4-3zM12 13v8"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          />
+        </svg>
+      </span>
+      <span v-for="id in msg.skills" :key="id" class="ap-msg-skill">{{ skillLabel(id) }}</span>
     </div>
     <!-- 过程流：思考 + 工具调用按时间排成一块。流式期间自动展开、
          实时写「正在思考…」「正在查看信息 · 工作流」，回复一开口就收成一行摘要 -->
@@ -211,14 +224,14 @@
       重试带图
     </button>
   </div>
-  <!-- 这条回复是哪个技能、哪个模型答的：切换后历史里仍标着当时那个。
+  <!-- 这条回复用了哪几个技能、哪个模型：切换后历史里仍标着当时那个。
        时间跟在后面，悬停整条消息时才露出来 -->
   <div
-    v-if="msg.role === 'assistant' && (msg.model || msg.skill || msg.ts)"
+    v-if="msg.role === 'assistant' && (msg.model || (msg.skills && msg.skills.length) || msg.ts)"
     class="ap-msg-model"
   >
-    <span v-if="msg.model || msg.skill" class="ap-msg-model-name">{{
-      [skillNameOf(msg.skill), msg.model].filter(Boolean).join(" · ")
+    <span v-if="msg.model || (msg.skills && msg.skills.length)" class="ap-msg-model-name">{{
+      [...(msg.skills || []).map(skillLabel), msg.model].filter(Boolean).join(" · ")
     }}</span>
     <span v-if="formatTime(msg.ts)" class="ap-msg-time">{{ formatTime(msg.ts) }}</span>
   </div>
@@ -228,7 +241,7 @@
 <script setup>
 import { nextTick, watch } from "vue";
 import { toast } from "../../../shared/useToast.js";
-import { flushMessages, skillNameOf, viewUrlOf } from "../useAgent.js";
+import { flushMessages, skillLabel, viewUrlOf } from "../useAgent.js";
 import { openPreviewItems } from "../useAgentPreview.js";
 import { FILE_ASSET_DRAG_TYPE } from "../../../shared/assetDrag.js";
 import { setDragPreview } from "../../../shared/dragPreview.js";
@@ -248,7 +261,7 @@ import PendingOps from "./PendingOps.vue";
 import ResultGrid from "./ResultGrid.vue";
 
 const props = defineProps({
-  // 一条消息：user / assistant / divider
+  // 一条消息：user / assistant
   msg: { type: Object, required: true },
   // 在 messages 里的下标：跳轮次靠 [data-msg-i] 定位
   index: { type: Number, default: 0 },
@@ -583,6 +596,36 @@ async function copyMsgText(msg) {
   border: 1px solid color-mix(in srgb, var(--c-text) 10%, transparent);
 }
 
+/* 这一轮挂了哪些附加技能：压在正文上方，弱化处理——
+   是给用户回看的记录，不是要吸引注意力的信息 */
+.ap-msg-skills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.ap-msg-skills-ico {
+  display: inline-flex;
+  color: var(--c-accent);
+  opacity: 0.75;
+}
+
+.ap-msg-skill {
+  padding: 0 5px;
+  border: 1px dashed color-mix(in srgb, var(--c-accent) 42%, transparent);
+  border-radius: 5px;
+  color: var(--c-muted);
+  font-size: 10.5px;
+  line-height: 15px;
+  /* 技能名可能很长（「视频生成（火山引擎）」这种）：撑不破气泡就省略号，
+     overflow 同时让 flex 的 min-width:auto 退化成 0，否则根本缩不下来 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 出错的消息：红色调，提示可重试 */
 .ap-bubble.is-error {
   background: color-mix(in srgb, var(--c-danger) 10%, transparent);
@@ -806,27 +849,6 @@ async function copyMsgText(msg) {
 }
 
 /* 切换技能的分隔线：老消息在新设置之前，视觉上切一刀 */
-.ap-msg.is-divider {
-  display: block;
-  padding: 2px 0;
-}
-
-.ap-divider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--c-muted);
-  font-size: 11px;
-}
-
-.ap-divider::before,
-.ap-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--c-line);
-}
-
 /* 服务端提示（图片被审核拦下等）：和正文气泡区分开，居中一条细线文字 */
 .ap-notice-list {
   display: flex;
