@@ -47,17 +47,32 @@
             </svg>
           </button>
         </template>
+        <!-- 图片：1:1 的方块缩略图，和其他素材卡一个尺寸 -->
+        <template v-else-if="att.kind === 'image'">
+          <img :src="att.url" alt="" />
+          <span class="ap-pending-name">{{ att.name }}</span>
+          <span v-if="att.pending" class="ap-pending-loading" aria-hidden="true" />
+          <button
+            class="ap-pending-del"
+            type="button"
+            title="移除"
+            @click="pendingFiles.splice(i, 1)"
+          >
+            <svg viewBox="0 0 24 24" width="9" height="9" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+          </button>
+        </template>
         <template v-else>
-          <img v-if="att.kind === 'image'" :src="att.url" alt="" />
           <video
-            v-else-if="att.kind === 'video'"
+            v-if="att.kind === 'video'"
             :src="att.url"
             muted
             playsinline
             preload="metadata"
           />
           <span v-else class="ap-pending-kind">音频</span>
-          <span v-if="att.kind !== 'image'" class="ap-pending-name">{{ att.name }}</span>
+          <span class="ap-pending-name">{{ att.name }}</span>
           <span v-if="att.pending" class="ap-pending-loading" aria-hidden="true" />
           <button
             class="ap-pending-del"
@@ -89,7 +104,7 @@
           >
             <svg class="ap-skill-ico" viewBox="0 0 24 24" width="11" height="11" aria-hidden="true">
               <path
-                d="M9 3h6l-1 5 4 3v2H6v-2l4-3zM12 13v8"
+                d="M13 4.2 19.8 11l-2.4 2.4L10.6 6.6zM12.4 9.6l2 2L6 20l-2-2z"
                 fill="none"
                 stroke="currentColor"
                 stroke-width="1.8"
@@ -113,8 +128,8 @@
         </div>
       </Transition>
       <!-- 输入框里敲 / 弹出来的技能面板：↑↓ 选、回车展开 / 收起，可多选。
-           和技能条一样挂在 .ap-field 里、浮在输入框正上方；有技能条时贴着它底边，
-           开着面板时色块被整块盖住，不会露出半截 -->
+           和技能条一样挂在 .ap-field 里、浮在输入框正上方；技能条出来时面板整体
+           上移一条技能条的高度，和输入框之间始终留 8px，不会一边贴死一边留白 -->
       <Transition name="ap-pop">
         <div
           v-if="skillMenuOpen"
@@ -166,7 +181,7 @@
                   </svg>
                 </button>
               </span>
-              <span class="ap-skill-item-desc">{{ s.description || "（没有说明）" }}</span>
+              <span class="ap-skill-item-desc" :title="s.description || ''">{{ s.description || "（没有说明）" }}</span>
             </div>
             <div v-if="!skills.length" class="ap-skill-menu-empty">还没有技能，点左下角「+」安装</div>
           </div>
@@ -179,9 +194,12 @@
         rows="3"
         name="ic-agent-draft"
         autocomplete="off"
-        placeholder="输入消息，敲 / 选技能，可拖入图片 / 视频 / 音频…"
+        :placeholder="
+          pendingFiles.length ? '' : '输入消息，敲 / 选技能，可拖入图片 / 视频 / 音频…'
+        "
         @keydown="onKeydown"
         @paste="onPaste"
+        @input="onDraftInput"
       />
       <div class="ap-field-bar">
         <!-- 左下角：加文件。菜单先只放「添加文件」，后面要加「引用对话中的文件」
@@ -667,6 +685,8 @@ async function addRefs(refs) {
       toast.error(`「${name}」读取失败，没加进来`);
     }
   }
+  // 加完素材直接把光标交回输入框，接着打字就行
+  draftEl.value?.focus();
 }
 
 function readDataUrl(file) {
@@ -715,6 +735,8 @@ function addFiles(fileList) {
     pendingFiles.value.push(att);
     uploadAttachment(file, att);
   }
+  // 加完素材直接把光标交回输入框，接着打字就行
+  draftEl.value?.focus();
 }
 
 function removePending(att) {
@@ -902,6 +924,15 @@ function openSkillMenu() {
 
 const draftEl = ref(null);
 
+/* 写长了要能看到结尾：输入框只有三行高，原生只在「输的时候光标还在视野里」才自动滚，
+   草稿回填、整段粘贴这类改法会停在顶部，看到的一直是开头。
+   只在光标位于末尾时滚到底——在中间改字不该把视图拽走 */
+function keepDraftAtBottom() {
+  const el = draftEl.value;
+  if (!el || el.selectionStart < el.value.length) return;
+  el.scrollTop = el.scrollHeight;
+}
+
 // 面板里点条目：勾上 / 取消勾选。面板不关，方便连着勾几个
 function onPickSkill(item) {
   if (!item) return;
@@ -911,6 +942,32 @@ function onPickSkill(item) {
   // 点条目会把焦点从输入框拿走，面板又不关：勾完几个接着打字得先点回来，
   // 所以勾完就把焦点还回去
   draftEl.value?.focus();
+  // 真正选中技能之后，才把触发面板的那个 "/" 从草稿里去掉
+  dropSlash();
+}
+
+// 敲 "/" 弹技能面板。"/" 本身照常留在草稿里（敲了就看得见），
+// 只有选中技能时才去掉，所以这里不能用 keydown preventDefault 拦输入
+const slashAt = ref(-1);
+
+function onDraftInput(event) {
+  if (event?.data === "/") {
+    slashAt.value = (event.target?.selectionStart ?? draft.value.length) - 1;
+    openSkillMenu();
+  } else if (skillMenuOpen.value) {
+    // 面板已经是「敲 / 那一刻」的入口，接着打别的字就说明不是来选技能的，收起来
+    skillMenuOpen.value = false;
+  }
+  keepDraftAtBottom();
+}
+
+function dropSlash() {
+  const at = slashAt.value;
+  slashAt.value = -1;
+  if (at < 0 || draft.value[at] !== "/") return;
+  draft.value = draft.value.slice(0, at) + draft.value.slice(at + 1);
+  // 光标留在原来的位置，不要因为删了一个字符就跳到末尾
+  nextTick(() => draftEl.value?.setSelectionRange(at, at));
 }
 
 function isActive(id) {
@@ -999,12 +1056,6 @@ function onKeydown(event) {
       return;
     }
   }
-  // 输入框还空着时敲 / 弹技能面板；选完不会在框里留下 "/xxx"
-  if (event.key === "/" && !draft.value.trim()) {
-    event.preventDefault();
-    openSkillMenu();
-    return;
-  }
   if (event.key !== "Enter") return;
   if (event.isComposing || event.shiftKey || streaming.value) return;
   event.preventDefault();
@@ -1069,6 +1120,9 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   flex-direction: column;
   gap: 8px;
   padding: 10px;
+  /* 技能条高度：chip 23px + 上下内边距 5px×2。
+     附件行要按它让位，所以写成变量和技能条共用一份 */
+  --ap-skill-bar-h: 33px;
   /* 圆角和高亮虚线常驻（常态透明），只淡入淡出颜色：
      否则高亮撤掉的瞬间圆角跟着回到 0，底色还在渐隐，会闪一下直角 */
   border-radius: 12px;
@@ -1096,14 +1150,34 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   border-color: var(--c-accent);
 }
 
-/* 待发送附件缩略图 */
+/* 待发送附件：压在输入框顶部的内边距里，看上去是「输入框里装着素材」。
+   一行放不下就横着滚（和技能条一个套路），不往下叠、不把输入框撑高 */
 .ap-pending {
+  position: absolute;
+  /* 输入框外侧 10px 内边距之外，还要让开 1px 边框 + 8px 内缩 */
+  /* 输入框外壳的 10px 内边距 + 1px 边框 + 11px 内缩，
+     和输入框文字的左内边距对齐 */
+  top: 22px;
+  left: 22px;
+  right: 22px;
+  /* 盖在 textarea（z-index 2）和底部工具栏（3）上面 */
+  z-index: 4;
   display: flex;
-  flex-wrap: wrap;
   gap: 6px;
-  /* 技能条浮在输入框上沿时会往这边探 23px，附件行离输入框只有 8px，
-     不加这一截下沿会被它压住。写成常量——勾不勾技能都一样，不会跳 */
-  margin-bottom: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.ap-pending::-webkit-scrollbar {
+  display: none;
+}
+
+/* 附件行占的高度：11px 内缩 + 52px 卡片 + 6px 间距。
+   textarea 从这儿往下开始排版，文字才不会钻到卡片底下 */
+.ap-input:has(.ap-pending) .ap-textarea {
+  padding-top: 69px;
 }
 
 .ap-pending-item {
@@ -1328,6 +1402,10 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
 
 .ap-textarea {
   display: block; /* 去掉行内元素底部那几像素基线间隙，底栏才能和边框对齐 */
+  /* 压住技能条：技能条绝对定位在输入框上沿、往下沉那半程要缩到输入框背后。
+     它是不透明底色的，抬到技能条上面才能把沉下去的那截挡住 */
+  position: relative;
+  z-index: 2;
   width: 100%;
   resize: none;
   /* 下内边距留出整条底栏：滚到底时最后一行停在底栏上方，不会钻到按钮底下 */
@@ -1367,6 +1445,9 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   left: 1px;
   right: 1px;
   bottom: 1px;
+  /* 底栏是叠在 textarea 上的，textarea 抬到 z-index 2 之后这里得再高一层，
+     否则按钮会被输入框的底色盖住 */
+  z-index: 3;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1830,16 +1911,18 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   right: 12px;
   bottom: 100%;
   display: flex;
-  /* 强制一行、横着滚：条子高度一旦随技能数量变，它往上探进消息区的高度也跟着变，
-     下面给消息区留的那 48px 就不够用了。固定 33px 高，怎么勾都不会压到文字 */
+  /* 强制一行、横着滚：条子高度一旦随技能数量变，它往上探进消息区的高度也跟着变。
+     固定成变量里那个高度，附件行让位时才能算准 */
   flex-wrap: nowrap;
   align-items: center;
   gap: 6px 8px;
+  height: var(--ap-skill-bar-h);
   padding: 5px 8px;
   overflow-x: auto;
   overflow-y: hidden;
   border-radius: 10px 10px 0 0;
-  background: color-mix(in srgb, var(--c-text) 6%, var(--c-surface-3));
+  /* 比输入框更暗一档，看起来是压在输入框下面的一层 */
+  background: var(--c-surface-2);
   scrollbar-width: none;
 }
 
@@ -1850,20 +1933,20 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
 }
 
 /* 出现从下往上滑到位，消失再往下沉回去。
-   沉下去那半程会被 textarea 盖住（它在 DOM 里更靠后、又是不透明底色），
-   看上去就是「缩回输入框里」，而不是浮在半空淡出 */
+   沉下去那半程钻到 textarea 背后（textarea 不透明、z-index 更高），
+   看上去就是「从输入框后面长出来、又缩回后面」，而不是浮在输入框上面淡出 */
 .ap-skill-drop-enter-active,
 .ap-skill-drop-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: transform 0.18s ease;
 }
 
+/* 不做淡入淡出：位移本身就够了，加透明度会让「从背后出来」变成半透明地浮出来 */
 .ap-skill-drop-enter-from,
 .ap-skill-drop-leave-to {
-  opacity: 0;
   transform: translateY(100%);
 }
 
-/* 虚线框 + 无底色：这是「临时展开的知识」而不是对话身份，
+/* 灰底、无边框：这是「临时展开的知识」而不是对话身份，
    和右边实心的入口按钮拉开层次 */
 .ap-skill-chip {
   display: inline-flex;
@@ -1872,9 +1955,9 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   gap: 5px;
   max-width: 42%;
   padding: 3px 7px;
-  border: 1px dashed color-mix(in srgb, var(--c-accent) 45%, transparent);
+  border: none;
   border-radius: 999px;
-  background: transparent;
+  background: var(--c-surface-3);
   color: var(--c-text);
   font-size: 11.5px;
 }
@@ -1885,7 +1968,7 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
 
 .ap-skill-ico {
   flex: none;
-  color: var(--c-accent);
+  color: color-mix(in srgb, var(--c-text) 55%, transparent);
 }
 
 .ap-skill-name {
@@ -1928,10 +2011,11 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   box-shadow: 0 14px 34px var(--c-shadow);
 }
 
-/* 有技能行时它和输入框是贴死的（中间没有 8px），面板底边要跟着挪到输入框顶边，
-   否则会把技能行的下沿露出 8px 一条，看着像面板没盖严 */
+/* 有技能行时，面板停在技能条上沿再留 8px：技能条贴死在输入框上、占 33px，
+   面板要是只让 8px 就会把它下沿露出半截；直接贴到输入框又会把这段间距吃没，
+   勾第一个技能时看着像 padding 突然消失了 */
 .ap-skill-menu.is-flush {
-  bottom: 100%;
+  bottom: calc(100% + var(--ap-skill-bar-h) + 8px);
 }
 
 /* 技能列表：技能一多就自己滚，头部（选择技能 · 已安装 N 个）不动 */
@@ -2021,6 +2105,12 @@ defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
   color: var(--c-muted);
   font-size: 11.5px;
   line-height: 1.45;
+  /* 说明只露两行：长描述会把列表撑得很散，全文看 title 提示 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .ap-skill-menu-empty {

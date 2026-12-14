@@ -80,7 +80,7 @@
       <span class="ap-msg-skills-ico" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="10" height="10">
           <path
-            d="M9 3h6l-1 5 4 3v2H6v-2l4-3zM12 13v8"
+            d="M13 4.2 19.8 11l-2.4 2.4L10.6 6.6zM12.4 9.6l2 2L6 20l-2-2z"
             fill="none"
             stroke="currentColor"
             stroke-width="1.9"

@@ -80,6 +80,36 @@ def _read_workflow(name):
     except Exception:
         return None
 
+
+def _name_key(text):
+    """工作流名比对用的归一化：去掉大小写、空白和 _-. 分隔符"""
+    return re.sub(r"[\s_\-.]+", "", str(text or "")).lower()
+
+
+def _resolve_workflow(name):
+    """把模型给的工作流名对到真实文件，找不到返回 None。
+
+    模型经常把名字写短或改分隔符（「MiniMax_H3_Ref」写成「MiniMax_H3」、
+    「minimax h3 ref」），精确查文件必然失败，所以按「归一化相等 → 唯一前缀」放宽一次；
+    仍然匹配不上就返回 None，让调用方带着真实名字列表报错。
+    """
+    wanted = str(name or "").strip()
+    if not wanted:
+        return None
+    if os.path.isfile(_workflow_path(wanted)):
+        return wanted
+    target = _name_key(wanted)
+    if not target:
+        return None
+    names = [item["name"] for item in _list_workflows()]
+    same = [item for item in names if _name_key(item) == target]
+    if len(same) == 1:
+        return same[0]
+    prefixed = [item for item in names if _name_key(item).startswith(target)]
+    if len(prefixed) == 1:
+        return prefixed[0]
+    return None
+
 _FIELD_TYPES = {
     "text",
     "textarea",

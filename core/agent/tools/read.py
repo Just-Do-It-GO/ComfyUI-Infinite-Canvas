@@ -263,11 +263,14 @@ def exec_read_tool(name, args):
 
     if name == "get_workflow_fields":
         wf = args.get("workflow", "")
-        from ...workflows import _read_workflow, _load_fields, _clean_fields
+        from ...workflows import _read_workflow, _load_fields, _clean_fields, _resolve_workflow
 
+        resolved = _resolve_workflow(wf)
+        if resolved is None:
+            names = "、".join(item["name"] for item in _list_workflows()) or "（无）"
+            return False, {"error": f"工作流「{wf}」不存在，可用：{names}"}
+        wf = resolved
         workflow = _read_workflow(wf)
-        if workflow is None:
-            return False, {"error": f"工作流「{wf}」不存在"}
         raw_fields = _load_fields(wf)
         fields = _clean_fields(raw_fields, workflow)
         return True, {
@@ -480,6 +483,13 @@ def exec_view_asset(args):
     # 之前这里只比 "image"，模型每次想看 png 都被判成「不是图片」
     if category not in ("image", "photo"):
         label = {"video": "视频", "audio": "音频"}.get(category, category)
+        if category in ("video", "audio"):
+            # 视频 / 音频没有画面可看。只回一句「看不了」的话，模型往往换个文件名再试一次，
+            # 所以直接把下一步说清楚：当输入用文件名就行，不需要先看清内容
+            return False, {
+                "error": f"「{hit['filename']}」是{label}，view_asset 看不了它的内容。"
+                f"{label}只能当工作流的输入文件用，直接把文件名填进参数即可，不需要先看清画面"
+            }
         return False, {"error": f"「{hit['filename']}」不是图片（{label}），看不了"}
     try:
         # 超大文件先挡住：解码一张几百 MB 的 TIFF 会把服务拖死

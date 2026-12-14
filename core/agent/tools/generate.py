@@ -322,7 +322,7 @@ async def exec_generate(
         _wait_outputs,
     )
     from ...media import _apply_media_params, _apply_params
-    from ...workflows import _clean_fields, _load_fields, _read_workflow
+    from ...workflows import _clean_fields, _load_fields, _read_workflow, _resolve_workflow
 
     name = str(args.get("workflow") or "").strip()
     if not name:
@@ -330,6 +330,12 @@ async def exec_generate(
         name = items[0]["name"] if items else ""
     if not name:
         return False, {"error": "还没有可用的工作流，请先在「工作流配置」里上传"}
+    # 名字写短 / 大小写不一致也认（「MiniMax_H3」→「MiniMax_H3_Ref」）
+    resolved = _resolve_workflow(name)
+    if resolved is None:
+        names = "、".join(item["name"] for item in _list_workflows()) or "（无）"
+        return False, {"error": f"工作流「{name}」不存在，可用：{names}"}
+    name = resolved
     workflow = _read_workflow(name)
     if workflow is None:
         return False, {"error": f"工作流「{name}」不存在，先用 inspect（targets 选 workflow）确认名称"}
@@ -418,14 +424,22 @@ async def exec_generate(
 
     # 随机种子：模型没显式指定就重新抽一个（模型显式传了 = 用户要固定种子，保持不动）
     rolled_seeds = _roll_random_seeds(fields, params, explicit)
-    # 实际提交的参数表：用户点开就能核对提示词 / 种子 / 比例到底传了什么
-    detail = _detail_of(fields, params, ignored)
 
     _apply_params(workflow, params)
     _apply_media_params(workflow, name)
     # 兜底：字段没被配成 image_list 时，image_paths 还是一行裸文件名，
     # ImagePicker 执行时 json.loads 会直接报「Expecting value」
     _normalize_image_paths(workflow)
+    # 实际提交的参数表：用户点开就能核对提示词 / 种子 / 比例到底传了什么。
+    # 必须等媒体参数落地之后再取：output 目录里的产物这时已经被接进 input、
+    # 换成了 infinite_canvas_* 的真实文件名，照着模型给的原名展示会和实际提交的对不上
+    detail = _detail_of(fields, params, ignored)
+    for row in detail["params"]:
+        if row.get("type") not in ("image", "image_list", "audio", "video"):
+            continue
+        inputs = (workflow.get(row["node"]) or {}).get("inputs") or {}
+        if row["key"] in inputs:
+            row["value"] = inputs[row["key"]]
 
     progress_task = None
     try:

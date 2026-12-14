@@ -605,7 +605,11 @@ async function send(retry = false) {
           if (obj.result) {
             reply.generating = null;
             reply.results = reply.results || [];
-            reply.results.push(makeResult(obj.result));
+            const res = makeResult(obj.result);
+            // 断线补产物可能已经先把同一份推回来了（面板重开那一下），别再推一遍
+            if (!reply.results.some((item) => sameResult(item, res))) {
+              reply.results.push(res);
+            }
             followStream();
           }
           // 服务端提示：比如图片被内容审核拦下、这一轮改为不带图继续。
@@ -762,6 +766,22 @@ function makeResult(payload) {
   };
 }
 
+/** 两张产物卡是不是同一份东西。
+ *
+ * 面板在生成中途收起再打开时，新挂上的补产物轮询和还在跑的实时流会各自拿到
+ * 同一批文件（ComfyUI 的文件名不会重复，引用完全相同就是同一份），不去重
+ * 对话里就会出两张一模一样的卡。工作流真的输出多个文件时，它们是同一组里
+ * 的多个引用，不会被这里误判。
+ */
+function sameResult(a, b) {
+  const key = (res) =>
+    (res.refs || [])
+      .map((ref) => `${ref.type || ""}/${ref.subfolder || ""}/${ref.filename || ""}`)
+      .sort()
+      .join("|") + `#${(res.texts || []).join("\u0000")}`;
+  return key(a) === key(b);
+}
+
 // ---------------------------------------------------------------- 断线后补产物
 // 生成任务的 id 在排队阶段就拿到了（后端 progress 帧里带回来），随消息落盘。
 // 刷新 / 断网时这一轮收不到 tool_done，前端只能把过程条目收成「已跳过」——
@@ -783,7 +803,14 @@ const DROP_TAIL_OK = "（连接中断，生成结果已取回）";
 
 /** 找所有「有任务 id 但没收到结果」的过程条目，挂上补产物轮询 */
 function recoverLostResults() {
+  // 面板已卸载（收起）时不起轮询：tick 进来就会退出，只会把过程条目改成
+  // 「进行中」然后一直挂在那儿。重新打开面板时会再扫一遍
+  if (!panelAlive) return;
+  // 这一轮还在流式生成：产物由实时流推回来，补产物再推一份就成了两张一样的卡。
+  // 真的断线时 streaming 已经落回 false，这里不会挡住该补的那一轮
+  const live = streaming.value ? messages.value[messages.value.length - 1] : null;
   for (const msg of messages.value) {
+    if (msg === live) continue;
     if (msg.role !== "assistant" || !Array.isArray(msg.process)) continue;
     for (const step of msg.process) {
       if (step.kind !== "tool" || !step.promptId) continue;
@@ -827,7 +854,10 @@ function recoverPrompt(msg, step) {
       // 一个产物都没有（工作流只往目录里写了文件）：别往对话里塞一张空卡
       if (res.items.length || res.texts.length) {
         msg.results = msg.results || [];
-        msg.results.push(res);
+        // 实时流可能刚把同一份推回来了（收面板又打开的那一下），只留一张卡
+        if (!msg.results.some((item) => sameResult(item, res))) {
+          msg.results.push(res);
+        }
       }
       step.state = "done";
       step.text = `${res.label || "工作流"} · ${res.items.length} 个产物 · 断线后取回`;
@@ -925,12 +955,16 @@ function onBodyWheel(event) {
   if (event.deltaY >= 0) return;
   const body = bodyEl.value;
   if (!body) return;
+  // 根本没有可滚动内容时（对话没超过一屏），往上拨也不会产生 scroll 事件，
+  // 这里一旦置为「离开底部」就再没人能纠正回来，按钮会一直挂着
+  if (body.scrollHeight <= body.clientHeight + 1) return;
   // 滚轮落在消息里的可滚动区域上时（操作卡片、展开的返回内容、代码块），
   // wheel 会冒泡到这里，但对话窗口本身没动，不能据此认定「用户在看上文」。
   // 不排掉的话在卡片里往上滚一下就会冒出「回到底部」，而且再也收不回去——
   // 内部元素滚动不会让 body 派发 scroll 事件，updateAtBottom 没有机会纠正
   for (let node = event.target; node && node !== body; node = node.parentElement) {
-    if (node.scrollHeight > node.clientHeight + 1) return;
+    // 横向能滚的元素（代码块、素材缩略图行）同样吞掉滚轮，但对话窗口不会动
+    if (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1) return;
   }
   atBottom.value = false;
 }

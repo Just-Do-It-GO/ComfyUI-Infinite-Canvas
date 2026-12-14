@@ -25,7 +25,7 @@ def _cap_detail(value, depth=0):
     list_assets 一次能列几十个文件，原样塞进 SSE 帧会把流撑大，
     而用户点开只是想确认「它到底看见了什么」，不需要全量。
     """
-    if depth > 4:
+    if depth > 8:
         return "…"
     if isinstance(value, dict):
         return {k: _cap_detail(v, depth + 1) for k, v in list(value.items())[:30]}
