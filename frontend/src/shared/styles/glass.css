@@ -107,3 +107,9 @@ html[data-theme="glass"] .ap-dot-tip {
 html[data-theme="glass"] .ap-jump:hover {
   background: var(--c-accent);
 }
+
+/* 工作流搜索框吸顶时，下面滚过的 pill 别透出来：磨砂一下 */
+html[data-theme="glass"] .wf-search {
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}

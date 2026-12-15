@@ -142,8 +142,19 @@
           @mouseenter="enterHover"
           @mouseleave="leaveHover"
         >
+          <input
+            v-model="wfQuery"
+            class="wf-search"
+            type="text"
+            placeholder="搜索工作流"
+            spellcheck="false"
+            @mousedown.stop
+            @click.stop
+            @keydown.stop
+            @keyup.stop
+          />
           <button
-            v-for="name in workflowNames"
+            v-for="name in filteredWorkflows"
             :key="name"
             class="wf-pill"
             :class="{ 'is-active': data.workflow === name }"
@@ -154,6 +165,7 @@
           >
             {{ name }}
           </button>
+          <div v-if="!filteredWorkflows.length" class="wf-empty">无匹配工作流</div>
         </div>
     <!-- 面板媒体条（上游 + 自身，可拖动排序）+ 上游文本展示 + 悬停气泡 -->
     <NodePanelMedia
@@ -588,6 +600,14 @@ const {
   fieldsEl,
 });
 
+// 工作流列表搜索框：前端大小写不敏感的子串匹配过滤
+const wfQuery = ref("");
+const filteredWorkflows = computed(() => {
+  const q = wfQuery.value.trim().toLowerCase();
+  if (!q) return workflowNames.value;
+  return workflowNames.value.filter((name) => name.toLowerCase().includes(q));
+});
+
 // ---------------------------------------------------------------- 其他
 // 右键菜单点了「重命名」：打开左上角的名称输入框
 const titleRef = ref(null);
@@ -821,9 +841,10 @@ const connectHot = computed(() => {
   position: absolute;
   top: 0;
   right: calc(100% + 10px);
-  /* 比面板矮时也至少露出 8 个：8 个 pill（约 29px）+ 7 个 6px 间距 + 上下 2px 内边距；
-     超过这个高度才滚动，不再被节点参数面板的高度压得只剩一两个 */
-  height: max(100%, 273px);
+  /* 比面板矮时也至少露出搜索框 + 8 个：搜索框（约 27px）+ 8 个 pill（约 29px）
+     + 8 个 6px 间距 + 上下 2px 内边距；超过这个高度才滚动，
+     不再被节点参数面板的高度压得只剩一两个 */
+  height: max(100%, 306px);
   width: 132px;
   padding: 2px;
   display: flex;
@@ -867,6 +888,39 @@ const connectHot = computed(() => {
   color: var(--c-text);
   border-color: var(--c-accent);
   background: color-mix(in srgb, var(--c-text) 10%, transparent);
+}
+/* 搜索框：固定在列表顶部，pill 从下面滚过去；底色和 pill 同一套变量。
+   玻璃主题下底色半透明，磨砂交给 glass.css */
+.wf-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+  background: var(--c-input-bg);
+  color: var(--c-text);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  outline: none;
+  transition: border-color 0.12s ease;
+}
+.wf-search::placeholder {
+  color: var(--c-muted);
+}
+.wf-search:focus {
+  border-color: var(--c-accent);
+}
+.wf-empty {
+  flex: 0 0 auto;
+  padding: 8px 0;
+  color: var(--c-muted);
+  font-size: 11px;
+  text-align: center;
 }
 .panel-lora-remove {
   flex: 0 0 auto;
