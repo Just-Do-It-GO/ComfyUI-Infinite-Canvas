@@ -14,6 +14,7 @@ import "./shared/styles/gameboy.css";
 import "./shared/styles/neon.css";
 import "./shared/styles/paper.css";
 import "./shared/styles/contrast.css";
+import "./shared/styles/synth.css";
 import App from "./App.vue";
 import { useTheme } from "./shared/useTheme.js";
 import { hydrateKeymap } from "./shared/keyboard/keymap.js";

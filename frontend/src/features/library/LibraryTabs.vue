@@ -112,7 +112,7 @@
     <div class="canvas-menu" @click.stop>
       <Transition name="cm-fade">
         <div v-if="menuOpen" class="cm-pop">
-          <!-- 主题十选一：以前是「暗色模式」开关，主题变多之后开关表达不了，
+          <!-- 主题二十选一：以前是「暗色模式」开关，主题变多之后开关表达不了，
                改成「标签 + 网格按钮」。按钮由 themes 数组 v-for 渲染，
                往 useTheme.js 的 THEMES 里加一项这里会自动多一格 -->
           <div class="cm-item cm-theme">
@@ -500,8 +500,8 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-/* 主题十选一：标签单独一行，下面是 5 列 × 2 行的按钮网格。
-   十个按钮横着排会把菜单撑到 500px 以上，网格是唯一能塞进右下角的排法。
+/* 主题二十选一：标签单独一行，下面是 5 列网格自动换行（20 套 = 4 行）的按钮。
+   按钮横着排会把菜单撑到 500px 以上，网格是唯一能塞进右下角的排法。
    整行不可点，只有按钮可点 */
 .cm-theme {
   flex-direction: column;

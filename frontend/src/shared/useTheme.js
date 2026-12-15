@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 
 const STORAGE_KEY = "infinite-canvas-theme";
-// 顺序就是菜单里选项的顺序（5 列 × 2 行），加新主题只在这里加一项
+// 顺序就是菜单里选项的顺序（5 列网格自动换行，20 套 = 4 行），加新主题只在这里加一项
 const THEMES = [
   "dark",
   "light",
@@ -13,6 +13,16 @@ const THEMES = [
   "neon",
   "paper",
   "contrast",
+  "ink",
+  "nord",
+  "synth",
+  "amber",
+  "aurora",
+  "porcelain",
+  "blackgold",
+  "moss",
+  "pastel",
+  "desert",
 ];
 export const THEME_LABELS = {
   dark: "暗色",
@@ -25,6 +35,16 @@ export const THEME_LABELS = {
   neon: "霓虹",
   paper: "纸张",
   contrast: "高对比",
+  ink: "水墨",
+  nord: "北欧",
+  synth: "日落",
+  amber: "琥珀",
+  aurora: "极光",
+  porcelain: "青花",
+  blackgold: "黑金",
+  moss: "苔绿",
+  pastel: "马卡龙",
+  desert: "沙漠",
 };
 
 function readStoredTheme() {
@@ -74,6 +94,16 @@ const GRID_COLORS = {
   neon: "#1a1030",
   paper: "#e6d9bf",
   contrast: "#3a3a3a",
+  ink: "#dcdcdc",
+  nord: "#d8dee9",
+  synth: "#22334d",
+  amber: "#2a201a",
+  aurora: "#14282b",
+  porcelain: "#d5e1ea",
+  blackgold: "#211d12",
+  moss: "#1d291b",
+  pastel: "#e7ddec",
+  desert: "#e2d4ba",
 };
 const canvasGridColor = computed(() => GRID_COLORS[theme.value] || GRID_COLORS.dark);
 

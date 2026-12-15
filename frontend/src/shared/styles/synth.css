@@ -1,0 +1,10 @@
+/* 日落质感层：蓝调时刻的画布底叠一道日落地平线。
+   body 是唯一铺 --c-bg 的地方（画布容器透明），渐变只露在画布空白处，
+   面板 / 节点各有自己的不透明底色盖在上面，不会透。
+   从上到下：午夜蓝夜空 → 地平线暖橙余晖（带一点粉光）。 */
+html[data-theme="synth"] body {
+  background:
+    radial-gradient(120% 70% at 50% 118%, rgba(255, 138, 76, 0.3), transparent 62%),
+    radial-gradient(85% 55% at 50% 120%, rgba(255, 95, 122, 0.22), transparent 58%),
+    linear-gradient(180deg, #0a1120 0%, #0f1626 52%, #1c2c49 100%);
+}
