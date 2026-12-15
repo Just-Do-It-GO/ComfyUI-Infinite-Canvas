@@ -10,6 +10,11 @@ html[data-theme="contrast"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 没有磨砂时半透明气泡会透出背后的文字，回到不透明底色 */
+html[data-theme="contrast"] .preview-bubble {
+  background: var(--c-surface);
+}
+
 /* 焦点环：亮黄 2px + 2px 外偏移，键盘操作时任何底色上都能看见 */
 html[data-theme="contrast"] :focus-visible {
   outline: 2px solid #ffe600 !important;

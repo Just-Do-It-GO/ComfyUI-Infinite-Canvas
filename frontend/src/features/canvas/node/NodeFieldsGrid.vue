@@ -70,7 +70,7 @@
               @input="$emit('set-value', field, $event.target.value)"
               @keydown.stop
             />
-            <!-- 提示词以外的多行文本：右下角抓手单独调高度 -->
+            <!-- 提示词以外的多行文本：底部居中一条抓手，和主提示词框同一个样子 -->
             <div
               v-if="field.type === 'textarea'"
               class="panel-text-grip"
@@ -80,15 +80,7 @@
               @mousedown.stop
               @click.stop
             >
-              <svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true">
-                <path
-                  d="M13 3L3 13M13 8l-5 5M13 12l-1 1"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.6"
-                  stroke-linecap="round"
-                />
-              </svg>
+              <span class="panel-text-grip-bar" />
             </div>
             <input
               v-else-if="field.type === 'text'"

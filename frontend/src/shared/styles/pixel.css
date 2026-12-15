@@ -46,6 +46,11 @@ html[data-theme="pixel"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 没有磨砂时半透明气泡会透出背后的文字，回到不透明底色 */
+html[data-theme="pixel"] .preview-bubble {
+  background: var(--c-surface);
+}
+
 /* 悬浮层换成纯黑硬阴影（4px 偏移、0 模糊）。
    不全局替换 box-shadow：组件里有大量 0 0 0 Npx 的选中态 / 焦点环，
    一刀切会把「选中了哪个」这类功能性提示一起抹掉 */

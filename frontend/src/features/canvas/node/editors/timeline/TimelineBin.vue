@@ -27,11 +27,13 @@
           loading="lazy"
           decoding="async"
         />
-        <!-- 上传中 / 音频等还没有可用封面时给文字占位，避免 <img> 闪出裂图图标 -->
+        <!-- 上传中 / 音频等还没有可用封面时给文字占位，避免 <img> 闪出裂图图标。
+             音频带上截断的文件名，只看缩略图也能认出是哪个文件 -->
+        <AudioThumb v-else-if="item.kind === 'audio'" :name="item.name" />
         <span v-else class="tl-bin-audio">
-          {{ item.pending ? "上传中" : item.kind === "video" ? "视频" : item.kind === "audio" ? "音频" : "素材" }}
+          {{ item.pending ? "上传中" : item.kind === "video" ? "视频" : "素材" }}
         </span>
-        <span class="tl-bin-kind">{{ labelOf(item.kind) }}</span>
+        <span v-if="item.kind !== 'audio'" class="tl-bin-kind">{{ labelOf(item.kind) }}</span>
         <span v-if="item.pending" class="tl-bin-dur">上传中…</span>
         <span v-else-if="durationOf(item)" class="tl-bin-dur">
           {{ formatTimecode(durationOf(item), fps) }}
@@ -118,6 +120,7 @@
 <script setup>
 import { onBeforeUnmount, ref } from "vue";
 import { formatTimecode } from "../../../utils/timeline.js";
+import AudioThumb from "../../../../../shared/media/AudioThumb.vue";
 
 const props = defineProps({
   items: { type: Array, default: () => [] },

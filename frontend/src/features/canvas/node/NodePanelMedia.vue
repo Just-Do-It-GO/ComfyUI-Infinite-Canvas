@@ -18,7 +18,7 @@
               @dragend="$emit('drag-end')"
               @click.stop="$emit('click', entry)"
             >
-              <span v-if="entry.item.kind === 'audio'" class="strip-audio">音频</span>
+              <AudioThumb v-if="entry.item.kind === 'audio'" :name="entry.item.name" />
               <!-- 面板素材条只加载缩略图，原片留给预览和下载；
                    视频还没生成封面时用占位块，不能把视频地址塞进 <img> -->
               <template v-else-if="entry.item.kind === 'video'">
@@ -113,6 +113,8 @@
 </template>
 
 <script setup>
+import AudioThumb from "../../../shared/media/AudioThumb.vue";
+
 defineProps({
   // 媒体条条目（上游在前、自身在后，带分组与分隔标记）
   items: { type: Array, default: () => [] },
@@ -171,7 +173,12 @@ defineEmits(["hover", "leave", "drag-start", "drag-over", "drop", "drag-end", "c
   overflow: hidden;
   border: 1px solid var(--c-line-strong);
   border-radius: 14px;
-  background: var(--c-surface);
+  /* 气泡浮在画布与节点内容之上：底色压成半透明 + 磨砂，
+     透出背后的层次但不透出清晰的文字。关掉毛玻璃的主题（像素/蓝图/终端/
+     掌机/高对比）在各自的覆盖层里把底色改回不透明，不会出现「透字」 */
+  background: color-mix(in srgb, var(--c-surface) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
   box-shadow: 0 18px 44px var(--c-shadow);
   pointer-events: none;
 }
@@ -280,15 +287,6 @@ defineEmits(["hover", "leave", "drag-start", "drag-over", "drop", "drag-end", "c
 }
 .panel-text-empty {
   color: var(--c-muted);
-}
-.strip-audio {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  font-size: 10px;
-  color: var(--c-muted);
-  background: var(--c-surface-3);
 }
 /* 视频封面还没生成时的占位块 */
 .strip-thumb-placeholder {

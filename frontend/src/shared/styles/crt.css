@@ -18,6 +18,11 @@ html[data-theme="crt"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 没有磨砂时半透明气泡会透出背后的文字，回到不透明底色 */
+html[data-theme="crt"] .preview-bubble {
+  background: var(--c-surface);
+}
+
 /* 悬浮层改成荧光描边，代替通用柔光阴影 */
 html[data-theme="crt"] .canvas-tabbar,
 html[data-theme="crt"] .agent-fab,

@@ -39,7 +39,7 @@
           class="media-audio"
           controls
         />
-        <div v-else-if="item.kind === 'audio'" class="media-audio-thumb">音频</div>
+        <AudioThumb v-else-if="item.kind === 'audio'" :name="item.name" />
         <img
           v-else
           :src="cardSrc(item)"
@@ -97,6 +97,7 @@
 
 <script setup>
 import VideoPlayer from "./VideoPlayer.vue";
+import AudioThumb from "../../../shared/media/AudioThumb.vue";
 
 const props = defineProps({
   items: { type: Array, default: () => [] },
@@ -292,13 +293,5 @@ function onCardMouseDown(event, i) {
   left: 0;
   width: 100%;
   transform: translateY(-50%);
-}
-.media-audio-thumb {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  font-size: 12px;
-  color: var(--c-muted);
 }
 </style>

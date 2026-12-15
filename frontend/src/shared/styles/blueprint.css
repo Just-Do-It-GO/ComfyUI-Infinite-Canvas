@@ -17,6 +17,11 @@ html[data-theme="blueprint"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 没有磨砂时半透明气泡会透出背后的文字，回到不透明底色 */
+html[data-theme="blueprint"] .preview-bubble {
+  background: var(--c-surface);
+}
+
 /* 悬浮层：1px 亮线勾边 + 深色投影，像压在图纸上的描图纸 */
 html[data-theme="blueprint"] .canvas-tabbar,
 html[data-theme="blueprint"] .agent-fab,

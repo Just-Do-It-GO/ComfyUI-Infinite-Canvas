@@ -25,6 +25,11 @@ html[data-theme="gameboy"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 没有磨砂时半透明气泡会透出背后的文字，回到不透明底色 */
+html[data-theme="gameboy"] .preview-bubble {
+  background: var(--c-surface);
+}
+
 /* 硬阴影：暗屏底色本身已经是最深的墨绿，再用 #0f380f 就完全看不见了，
    改用半透明黑，在四色画面上压出一块暗边 */
 html[data-theme="gameboy"] .canvas-tabbar,

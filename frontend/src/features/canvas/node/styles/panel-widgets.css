@@ -37,24 +37,32 @@
   width: 100%;
   min-height: 60px;
 }
-/* 右下角抓手：只改高度。压在输入框圆角外侧，正好避开 8px 内边距里的文字 */
+/* 多行文本的抓手：和主提示词框同一个样子，底部居中一小段横条，只改高度。
+   压在输入框边框内侧偏上一点，落在下内边距里，不会盖住最后一行文字 */
 .panel-text-grip {
   position: absolute;
-  right: -6px;
-  bottom: -6px;
+  left: 50%;
+  bottom: 2px;
   display: grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
-  color: var(--c-muted-2);
-  opacity: 0.5;
-  cursor: ns-resize;
+  width: 44px;
+  height: 12px;
+  transform: translateX(-50%);
+  cursor: row-resize;
   touch-action: none;
-  transition: color 0.15s ease, opacity 0.15s ease;
 }
-.panel-text-grip:hover,
-.panel-text-grip.is-dragging {
-  color: var(--c-accent);
+.panel-text-grip-bar {
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--c-muted-2);
+  opacity: 0.7;
+  transition: background 0.15s ease, width 0.15s ease, opacity 0.15s ease;
+}
+.panel-text-grip:hover .panel-text-grip-bar,
+.panel-text-grip.is-dragging .panel-text-grip-bar {
+  width: 40px;
+  background: var(--c-accent);
   opacity: 1;
 }
 .panel-slider {

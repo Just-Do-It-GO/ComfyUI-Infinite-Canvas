@@ -69,8 +69,12 @@
             decoding="async"
             @dragstart.prevent
           />
+          <AudioThumb
+            v-else-if="entry.item.kind === 'audio'"
+            :name="entry.item.name"
+          />
           <div v-else class="pp-card-fallback">
-            {{ entry.item.kind === "video" ? "▶" : entry.item.kind === "audio" ? "音频" : "素材" }}
+            {{ entry.item.kind === "video" ? "▶" : "素材" }}
           </div>
           <span v-if="entry.item.kind === 'video'" class="pp-play">▶</span>
           <span v-if="entry.group === 'input'" class="pp-upstream-tag">上游</span>
@@ -229,8 +233,9 @@
               decoding="async"
               @dragstart.prevent
             />
+            <AudioThumb v-else-if="item.kind === 'audio'" :name="item.name" />
             <div v-else class="pp-card-fallback">
-              {{ item.kind === "video" ? "▶" : item.kind === "audio" ? "音频" : "素材" }}
+              {{ item.kind === "video" ? "▶" : "素材" }}
             </div>
             <span v-if="item.kind === 'video'" class="pp-play">▶</span>
             <button
@@ -251,15 +256,29 @@
           </div>
         </div>
 
-        <textarea
-          class="pp-prompt nodrag nowheel"
-          :value="shot.prompt"
-          :placeholder="shot.workflow ? '请输入提示词内容' : '请选择工作流'"
-          :readonly="!shot.workflow"
-          spellcheck="false"
-          @input="onShotPromptInput(shot, $event)"
-          @keydown.stop="onShotPromptKeyDown(shot, $event)"
-        />
+        <div class="pp-prompt-wrap">
+          <textarea
+            class="pp-prompt nodrag nowheel"
+            :style="{ height: `${promptHeight(shot)}px` }"
+            :value="shot.prompt"
+            :placeholder="shot.workflow ? '请输入提示词内容' : '请选择工作流'"
+            :readonly="!shot.workflow"
+            spellcheck="false"
+            @input="onShotPromptInput(shot, $event)"
+            @keydown.stop="onShotPromptKeyDown(shot, $event)"
+          />
+          <!-- 拉高手柄：和普通节点的主提示词框同一套观感，框内底部居中 -->
+          <div
+            class="pp-text-grip"
+            :class="{ 'is-dragging': draggingKey === promptKey(shot) }"
+            title="拖动调整高度"
+            @pointerdown.stop.prevent="startTextResize(promptKey(shot), $event)"
+            @mousedown.stop
+            @click.stop
+          >
+            <span class="pp-text-grip-bar" />
+          </div>
+        </div>
 
         <div class="pp-wf nodrag">
           <SelectBox
@@ -316,18 +335,36 @@
         <!-- 参数控件和普通节点的参数面板保持一致：标签在上，控件在下；收起时只隐藏这一段 -->
         <template v-if="!isShotCollapsed(shot)">
         <div v-if="shotFields(shot).length" class="pp-fields nodrag">
-          <div v-for="field in shotFields(shot)" :key="field.id" class="pp-field">
+          <div
+            v-for="field in shotFields(shot)"
+            :key="field.id"
+            class="pp-field"
+            :class="{ 'is-wide': field.type === 'textarea' }"
+          >
             <span class="pp-field-label" :title="`#${field.nodeId} ${field.key}`">
               {{ field.label }}
             </span>
             <textarea
               v-if="field.type === 'textarea'"
               class="pp-text nowheel"
+              :style="{ height: `${shotFieldHeight(shot, field)}px` }"
               :value="shotValue(shot, field)"
               spellcheck="false"
               @input="setShotValue(shot, field, $event.target.value)"
               @keydown.stop
             />
+            <!-- 多行参数同样能拉高：抓手和主提示词框一致 -->
+            <div
+              v-if="field.type === 'textarea'"
+              class="pp-text-grip"
+              :class="{ 'is-dragging': draggingKey === fieldKey(shot, field) }"
+              title="拖动调整高度"
+              @pointerdown.stop.prevent="startTextResize(fieldKey(shot, field), $event)"
+              @mousedown.stop
+              @click.stop
+            >
+              <span class="pp-text-grip-bar" />
+            </div>
             <SelectBox
               v-else-if="field.type === 'select'"
               class="pp-input pp-select"
@@ -527,6 +564,7 @@ import { resolutionSize } from "../utils/bbox.js";
 import { matchShortcut } from "../../../shared/keyboard/keymap.js";
 import { fetchWorkflowFields, fetchWorkflows } from "../../../shared/api/workflows.js";
 import SelectBox from "../../../ui/SelectBox.vue";
+import AudioThumb from "../../../shared/media/AudioThumb.vue";
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -1445,6 +1483,62 @@ function run() {
 function cancel() {
   graph?.cancelPreprocess?.(props.id);
 }
+
+// ---------------------------------------------------------------- 多行文本拉高
+// 主提示词和参数里的文本域共用一套：抓手在框内底部居中，只改高度。
+// 高度只存在本地（和普通节点的文本字段一致），刷新后回到默认值
+const textHeights = ref({});
+const draggingKey = ref("");
+let textResize = null;
+
+const promptKey = (shot) => `prompt:${shot.id}`;
+const fieldKey = (shot, field) => `field:${shot.id}:${field.id}`;
+
+function promptHeight(shot) {
+  return textHeights.value[promptKey(shot)] ?? 90;
+}
+
+function shotFieldHeight(shot, field) {
+  return textHeights.value[fieldKey(shot, field)] ?? 52;
+}
+
+function startTextResize(key, event) {
+  if (textResize) return;
+  const box = event.currentTarget.parentElement;
+  const el = box?.querySelector("textarea");
+  if (!el) return;
+  // 画布带缩放：屏幕上的位移要按元素的实际渲染比例换算回 CSS 像素
+  const scale = el.offsetHeight ? el.getBoundingClientRect().height / el.offsetHeight : 1;
+  textResize = { key, y: event.clientY, h: el.offsetHeight, scale: scale || 1 };
+  draggingKey.value = key;
+  document.body.style.cursor = "row-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", onTextResize);
+  window.addEventListener("pointerup", endTextResize);
+}
+
+function onTextResize(event) {
+  if (!textResize) return;
+  const isPrompt = textResize.key.startsWith("prompt:");
+  const next = textResize.h + (event.clientY - textResize.y) / textResize.scale;
+  const min = isPrompt ? 60 : 36;
+  const max = isPrompt ? 280 : 200;
+  textHeights.value = {
+    ...textHeights.value,
+    [textResize.key]: Math.min(max, Math.max(min, next)),
+  };
+}
+
+function endTextResize() {
+  textResize = null;
+  draggingKey.value = "";
+  document.body.style.cursor = "";
+  document.body.style.userSelect = "";
+  window.removeEventListener("pointermove", onTextResize);
+  window.removeEventListener("pointerup", endTextResize);
+}
+
+onBeforeUnmount(endTextResize);
 </script>
 
 <style scoped>
@@ -1940,8 +2034,9 @@ html[data-theme="light"] .pp-node {
 
 .pp-prompt {
   width: 100%;
-  min-height: 90px;
-  max-height: 160px;
+  height: 90px;
+  min-height: 60px;
+  max-height: 280px;
   padding: 6px 8px;
   border: 1px solid var(--c-line);
   border-radius: 8px;
@@ -1950,8 +2045,47 @@ html[data-theme="light"] .pp-node {
   font-family: inherit;
   font-size: 12px;
   line-height: 1.5;
-  resize: vertical;
+  resize: none;
   outline: none;
+}
+
+/* 拉高手柄：和普通节点的文本字段同一套观感，框内底部居中 */
+.pp-prompt-wrap,
+.pp-field {
+  position: relative;
+}
+
+.pp-prompt-wrap {
+  display: flex;
+}
+
+.pp-text-grip {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 12px;
+  transform: translateX(-50%);
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.pp-text-grip-bar {
+  width: 26px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--c-muted-2);
+  opacity: 0.7;
+  transition: background 0.15s ease, width 0.15s ease, opacity 0.15s ease;
+}
+
+.pp-text-grip:hover .pp-text-grip-bar,
+.pp-text-grip.is-dragging .pp-text-grip-bar {
+  width: 40px;
+  background: var(--c-accent);
+  opacity: 1;
 }
 
 .pp-prompt:focus {
@@ -2204,6 +2338,15 @@ html[data-theme="light"] .pp-node {
   gap: 4px;
   flex: 0 0 auto;
   max-width: 100%;
+}
+
+/* 多行文本单独占一行，和普通节点的参数面板一致 */
+.pp-field.is-wide {
+  flex: 0 0 100%;
+}
+
+.pp-field.is-wide .pp-text {
+  width: 100%;
 }
 
 .pp-field-label {

@@ -38,14 +38,18 @@ import { assetUrl, thumbUrl } from "./useAssets.js";
 </script>
 
 <style scoped>
-/* 悬停预览气泡（Teleport 到 body） */
+/* 悬停预览气泡（Teleport 到 body）
+   底色半透明 + 磨砂，和节点素材条的预览气泡一致；
+   关掉毛玻璃的主题在各自覆盖层里把底色改回不透明 */
 .preview-bubble {
   position: fixed;
   z-index: 40;
   overflow: hidden;
   border: 1px solid var(--c-line-strong);
   border-radius: 14px;
-  background: var(--c-surface);
+  background: color-mix(in srgb, var(--c-surface) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
   box-shadow: 0 18px 44px var(--c-shadow);
   pointer-events: none;
 }
