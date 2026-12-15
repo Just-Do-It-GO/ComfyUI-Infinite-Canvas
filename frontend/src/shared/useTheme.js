@@ -1,8 +1,10 @@
 import { computed, ref } from "vue";
 
+import { request } from "./api/client.js";
+
 const STORAGE_KEY = "infinite-canvas-theme";
 // 顺序就是菜单里选项的顺序（5 列网格自动换行，20 套 = 4 行），加新主题只在这里加一项
-const THEMES = [
+export const THEMES = [
   "dark",
   "light",
   "pixel",
@@ -72,10 +74,15 @@ function applyTheme(value) {
   }
 }
 
-function setTheme(value) {
+// persist：用户手动切换时同步后端（canvas_settings.json 的 theme 键）；
+// 启动回填后端值时传 false，避免把刚拉到的值又原样推回去
+export function setTheme(value, persist = true) {
   const next = THEMES.includes(value) ? value : "dark";
   theme.value = next;
   applyTheme(next);
+  if (persist) {
+    request("/settings/prefs", { method: "POST", json: { theme: next } }).catch(() => {});
+  }
 }
 
 // 初始化时立即应用一次，刷新后不会闪回旧主题

@@ -7,6 +7,7 @@ import { NODE_WIDTH, NODE_HEIGHT, PROMPT_WIDTH, PROMPT_HEIGHT } from "./constant
 import { defaultWorkflow } from "./workflowCache.js";
 import { notifyDone } from "./domNotice.js";
 import { fetchWorkflowFields } from "../../../shared/api/workflows.js";
+import { edgeFlow, setEdgeFlow } from "../../../shared/usePrefs.js";
 import { abortPrompt as abortPromptRequest, fetchQueueHistory } from "../../../shared/api/queue.js";
 import { fetchPromptResult, submitPrompt } from "../api.js";
 
@@ -97,22 +98,10 @@ export function useGraphExecution({
     for (const key of Object.keys(preprocessStates)) delete preprocessStates[key];
   }
 
-  // 连线高亮时的流光效果：纯外观偏好，存在浏览器本地
-  const EDGE_FLOW_KEY = "infinite-canvas:edge-flow";
-  const edgeFlow = ref(true);
-  try {
-    edgeFlow.value = localStorage.getItem(EDGE_FLOW_KEY) !== "0";
-  } catch {
-    // 隐私模式下读不到，按默认开着处理
-  }
-
+  // 连线高亮时的流光效果：纯外观偏好，存后端 canvas_settings.json（edge_flow 键），
+  // ref 和持久化都在 shared/usePrefs.js 里，这里只负责切换
   function toggleEdgeFlow() {
-    edgeFlow.value = !edgeFlow.value;
-    try {
-      localStorage.setItem(EDGE_FLOW_KEY, edgeFlow.value ? "1" : "0");
-    } catch {
-      // 写不进去时只在本次会话生效
-    }
+    setEdgeFlow(!edgeFlow.value);
   }
 
   function executionClientId() {

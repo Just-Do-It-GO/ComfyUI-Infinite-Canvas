@@ -54,6 +54,13 @@ def _prompts_path():
     return os.path.join(_data_dir(), "prompts.json")
 
 
+def _custom_bg_dir():
+    # 自定义画布背景图：单槽位，文件名固定 custom_bg.<扩展名>，换图时删旧文件
+    d = os.path.join(_data_dir(), "custom_bg")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
 def _input_dir():
     try:
         import folder_paths

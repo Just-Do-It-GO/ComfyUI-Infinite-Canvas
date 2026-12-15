@@ -17,11 +17,15 @@ import "./shared/styles/contrast.css";
 import "./shared/styles/synth.css";
 import App from "./App.vue";
 import { useTheme } from "./shared/useTheme.js";
+import { useCustomBg } from "./shared/useCustomBg.js";
 import { hydrateKeymap } from "./shared/keyboard/keymap.js";
+import { loadPrefs } from "./shared/usePrefs.js";
 import { installAutofillGuard } from "./shared/utils/autofill.js";
 
 // 挂载前先应用主题，避免刷新时闪一下默认暗色
 useTheme();
+// 恢复自定义背景（后端有图就铺到 body 上），拿不到就安静地跳过
+useCustomBg();
 // 关掉浏览器自动填充：不然点 API Key 会弹「已保存的账号密码」，
 // 底部搜索框还会被填进手机号
 installAutofillGuard();
@@ -31,3 +35,5 @@ createApp(App).mount("#app");
 // 键位配置存在后端（canvas_settings.json），启动时对齐一次：
 // 后端更新就用后端的，否则把本地这份推上去。拿不到后端就安静地用本地
 hydrateKeymap();
+// 全局开关偏好（常驻显存胶囊 / 连线流光）也存在后端，启动时拉一次
+loadPrefs();

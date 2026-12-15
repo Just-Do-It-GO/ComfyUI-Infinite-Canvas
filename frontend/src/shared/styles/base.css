@@ -29,6 +29,18 @@ body {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
+/* 自定义画布背景层：固定铺满视口，z-index:-1 使它盖在 body 主题底色之上、
+   又落在 #app 里所有面板/节点之下；透明度和亮度只作用在这一层（useCustomBg.js） */
+#ic-bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
 button,
 input {
   font: inherit;

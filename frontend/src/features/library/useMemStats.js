@@ -1,15 +1,16 @@
 import { computed, ref, watch } from "vue";
 
 import { fetchSystemStats, freeMemoryRequest } from "./api.js";
+import { memPill } from "../../shared/usePrefs.js";
 
 // 显存 / 内存胶囊：菜单里打开开关后常驻在胶囊行最左边，每 3 秒问一次后端
-// （后端转发 ComfyUI /system_stats）。模块级单例，开关状态记在浏览器本地
+// （后端转发 ComfyUI /system_stats）。模块级单例；开关状态存后端
+// canvas_settings.json（mem_pill 键），见 shared/usePrefs.js
 
-const MEM_PILL_KEY = "infinite-canvas:mem-pill";
+export { memPill };
+
 const MEM_POLL_MS = 3000;
 const GB = 1024 ** 3;
-
-export const memPill = ref(localStorage.getItem(MEM_PILL_KEY) === "1");
 // null = 还没拿到数据；memError = 这次请求失败，胶囊显示「—」
 export const memStats = ref(null);
 export const memError = ref(false);
@@ -82,8 +83,8 @@ export function onVisibilityChange() {
   if (memPill.value && !document.hidden) loadMemStats();
 }
 
-watch(memPill, (on) => {
-  localStorage.setItem(MEM_PILL_KEY, on ? "1" : "0");
+// 开关的持久化在 usePrefs 里统一 POST，这里只负责跟着开关起停轮询
+watch(memPill, () => {
   startMemTimer();
 });
 

@@ -4,6 +4,8 @@ __pycache__/
 
 # 前端依赖与本地调试产物（dist 需要提交，供普通用户直接使用）
 frontend/node_modules/
+# pnpm 本地依赖缓存（构建时自动生成，纯机器产物，不进仓库）
+.pnpm-store/
 frontend/.vite/
 # 本机开发用的 ComfyUI 地址，不进仓库
 frontend/.env.local

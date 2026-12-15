@@ -76,6 +76,34 @@ _AGENT_DEFAULT_PROVIDER = {
 }
 
 
+# 自定义背景的透明度 / 亮度：全局一份，跟着 canvas_settings.json 走
+_CUSTOM_BG_ADJUST_DEFAULTS = {"opacity": 100, "brightness": 100}
+_CUSTOM_BG_ADJUST_RANGES = {"opacity": (10, 100), "brightness": (20, 150)}
+
+
+def _clean_theme(raw):
+    # 主题白名单在前端（useTheme.js 的 THEMES），后端只做清洗：
+    # 非字符串归空，空字符串表示「没选过」，前端不会拿它覆盖本地首屏值
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip()[:24]
+
+
+def _clean_bg_adjust(raw):
+    """透明度 / 亮度钳成整数：脏值（None / 字符串 / 越界）回落默认或夹进范围"""
+    if not isinstance(raw, dict):
+        raw = {}
+    result = {}
+    for key, default in _CUSTOM_BG_ADJUST_DEFAULTS.items():
+        low, high = _CUSTOM_BG_ADJUST_RANGES[key]
+        try:
+            number = int(raw.get(key))
+        except (TypeError, ValueError):
+            number = default
+        result[key] = min(max(number, low), high)
+    return result
+
+
 def _clamp_float(value, low, high):
     """浮点参数：脏值 / 空串 / NaN 一律当成「没填」，返回 None 表示不传"""
     try:
@@ -176,6 +204,13 @@ def _load_settings():
         "keymap": {"ts": 0, "overrides": {}},
         # AI 助手：多套服务商连接 + 默认模型（见 _clean_agent）
         "agent": _clean_agent(None),
+        # 自定义背景透明度 / 亮度（百分比）
+        "custom_bg_adjust": dict(_CUSTOM_BG_ADJUST_DEFAULTS),
+        # 全局开关：常驻显存胶囊 / 连线流光（默认与旧 localStorage 版一致）
+        "mem_pill": False,
+        "edge_flow": True,
+        # 主题 id；空串 = 没选过，前端继续用本地首屏值
+        "theme": "",
     }
     path = _settings_path()
     if os.path.isfile(path):
@@ -190,6 +225,10 @@ def _load_settings():
                 settings["workflow_order"] = [str(name) for name in order if name]
             settings["keymap"] = _clean_keymap(data.get("keymap"))
             settings["agent"] = _clean_agent(data.get("agent"))
+            settings["custom_bg_adjust"] = _clean_bg_adjust(data.get("custom_bg_adjust"))
+            settings["mem_pill"] = bool(data.get("mem_pill", False))
+            settings["edge_flow"] = bool(data.get("edge_flow", True))
+            settings["theme"] = _clean_theme(data.get("theme"))
             fab = data.get("fab_position")
             if isinstance(fab, dict):
                 try:
@@ -203,7 +242,8 @@ def _load_settings():
     return settings
 
 
-def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=None):
+def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=None,
+                   custom_bg_adjust=None, mem_pill=None, edge_flow=None, theme=None):
     settings = _load_settings()
     if workflow_order is not None:
         settings["workflow_order"] = [str(name) for name in workflow_order if name]
@@ -213,6 +253,14 @@ def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=No
         settings["keymap"] = _clean_keymap(keymap)
     if agent is not None:
         settings["agent"] = _clean_agent(agent)
+    if custom_bg_adjust is not None:
+        settings["custom_bg_adjust"] = _clean_bg_adjust(custom_bg_adjust)
+    if mem_pill is not None:
+        settings["mem_pill"] = bool(mem_pill)
+    if edge_flow is not None:
+        settings["edge_flow"] = bool(edge_flow)
+    if theme is not None:
+        settings["theme"] = _clean_theme(theme)
     os.makedirs(_data_dir(), exist_ok=True)
     with open(_settings_path(), "w", encoding="utf-8") as handle:
         json.dump(settings, handle, ensure_ascii=False, indent=2)

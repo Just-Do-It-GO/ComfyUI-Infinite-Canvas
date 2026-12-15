@@ -8,7 +8,7 @@ from ..core.paths import API_PREFIX, _FRONTEND_DIST
 
 from .settings import (
     get_settings, get_fab_position, get_keymap, save_keymap,
-    save_fab_position,
+    save_fab_position, save_prefs,
 )
 from .agent import (
     list_sessions, create_session, get_session, save_session, delete_session,
@@ -29,6 +29,10 @@ from .library import (
 )
 from .media import (
     upload_media, delete_media, package_media,
+)
+from .custom_bg import (
+    get_custom_bg, custom_bg_file, upload_custom_bg, delete_custom_bg,
+    save_custom_bg_adjust,
 )
 from .canvases import (
     list_canvases, create_canvas, get_canvas, save_canvas, delete_canvases,
@@ -53,6 +57,7 @@ def register(app):
             web.post(f"{API_PREFIX}/fab-position", save_fab_position),
             web.get(f"{API_PREFIX}/keymap", get_keymap),
             web.post(f"{API_PREFIX}/keymap", save_keymap),
+            web.post(f"{API_PREFIX}/settings/prefs", save_prefs),
             web.get(f"{API_PREFIX}/agent/config", get_agent_config),
             web.post(f"{API_PREFIX}/agent/config", save_agent_config),
             web.post(f"{API_PREFIX}/agent/models", list_models),
@@ -99,6 +104,11 @@ def register(app):
             web.delete(f"{API_PREFIX}/workflows/{{name}}", delete_workflow),
             web.get(f"{API_PREFIX}/workflows/{{name}}/fields", get_fields),
             web.put(f"{API_PREFIX}/workflows/{{name}}/fields", save_fields),
+            web.get(f"{API_PREFIX}/custom-bg", get_custom_bg),
+            web.get(f"{API_PREFIX}/custom-bg/file", custom_bg_file),
+            web.post(f"{API_PREFIX}/custom-bg", upload_custom_bg),
+            web.post(f"{API_PREFIX}/custom-bg/adjust", save_custom_bg_adjust),
+            web.delete(f"{API_PREFIX}/custom-bg", delete_custom_bg),
             web.post(f"{API_PREFIX}/media", upload_media),
             web.delete(f"{API_PREFIX}/media/{{filename}}", delete_media),
             web.get(f"{API_PREFIX}/loras", list_loras),

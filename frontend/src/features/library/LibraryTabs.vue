@@ -142,7 +142,63 @@
                 {{ THEME_LABELS[name] }}
               </button>
             </div>
-          </div>
+            <!-- 自定义背景组：和主题网格同款内嵌小盒。单槽位图片，独立于主题；
+                 有图时显示缩略图 + 更换/移除，没图时只有上传；文件输入框藏起来，由按钮触发 -->
+            <div class="cm-bg-box">
+              <div class="cm-bg-side">
+                <img v-if="hasBg" class="cm-bg-thumb" :src="bgUrl" alt="自定义背景缩略图" />
+                <span v-else class="cm-bg-hint">支持自定义背景</span>
+                <span class="cm-bg-actions">
+                  <button class="cm-bg-btn" type="button" :disabled="bgBusy" @click="pickBgImage">
+                    {{ hasBg ? "更换" : "上传" }}
+                  </button>
+                  <button
+                    v-if="hasBg"
+                    class="cm-bg-btn"
+                    type="button"
+                    :disabled="bgBusy"
+                    @click="removeBgImage"
+                  >
+                    移除
+                  </button>
+                </span>
+                <input
+                  ref="bgInput"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  @change="onBgPicked"
+                />
+              </div>
+              <!-- 透明度 / 亮度只作用于背景层，有图才显示；小尺寸滑杆，行内标签 + 数值 -->
+                <div v-if="hasBg" class="cm-bg-sliders">
+                  <label class="cm-bg-slider">
+                    <span>透明度</span>
+                    <input
+                      type="range"
+                      min="10"
+                      max="100"
+                      step="5"
+                      :value="bgOpacity"
+                      @input="setBgOpacity($event.target.value)"
+                    />
+                    <b>{{ bgOpacity }}%</b>
+                  </label>
+                  <label class="cm-bg-slider">
+                    <span>亮度</span>
+                    <input
+                      type="range"
+                      min="20"
+                      max="150"
+                      step="5"
+                      :value="bgBrightness"
+                      @input="setBgBrightness($event.target.value)"
+                    />
+                    <b>{{ bgBrightness }}%</b>
+                  </label>
+                </div>
+              </div>
+            </div>
           <!-- 释放显存 + 右侧常驻胶囊开关：整行要放两个可点区域，所以外面用 div，不再是一个 button -->
           <div class="cm-item cm-row">
             <button
@@ -231,6 +287,7 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { useTheme } from "../../shared/useTheme.js";
+import { useCustomBg } from "../../shared/useCustomBg.js";
 import { useLibrary } from "./useLibrary.js";
 import {
   freeLabel,
@@ -248,6 +305,32 @@ import {
 } from "./useMemStats.js";
 
 const { theme, themes, setTheme, THEME_LABELS } = useTheme();
+
+// 自定义背景：状态在 useCustomBg 单例里，这里只管菜单上的按钮和文件选择
+const {
+  hasBg,
+  bgUrl,
+  busy: bgBusy,
+  opacity: bgOpacity,
+  brightness: bgBrightness,
+  setOpacity: setBgOpacity,
+  setBrightness: setBgBrightness,
+  upload: uploadBg,
+  remove: removeBg,
+} = useCustomBg();
+const bgInput = ref(null);
+function pickBgImage() {
+  bgInput.value?.click();
+}
+function onBgPicked(e) {
+  const file = e.target.files && e.target.files[0];
+  // 清掉 value，连选同一张图也能再次触发 change
+  e.target.value = "";
+  if (file) uploadBg(file);
+}
+function removeBgImage() {
+  removeBg();
+}
 const graph = inject("canvasGraph");
 const { panel, menuOpen, toggle, toggleMenu, closeMenu } = useLibrary();
 
@@ -519,6 +602,127 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 自定义背景盒：和主题网格 .cm-seg 同款边框 + 圆角 + 内凹底，竖排放按钮行和滑杆 */
+.cm-bg-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  background: var(--c-inset);
+}
+
+/* 背景盒第一行：左缩略图 / 提示文案，右按钮组，两端对齐 */
+.cm-bg-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cm-bg-hint {
+  font-size: 11px;
+  color: var(--c-muted);
+}
+
+.cm-bg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cm-bg-thumb {
+  width: 48px;
+  height: 30px;
+  object-fit: cover;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+}
+
+.cm-bg-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  background: var(--c-inset);
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.cm-bg-btn:hover {
+  color: var(--c-text);
+}
+
+.cm-bg-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 背景调节：两根小滑杆竖排，行内 标签 + 滑杆 + 数值 */
+.cm-bg-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cm-bg-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--c-muted);
+}
+
+.cm-bg-slider > span {
+  flex: none;
+  width: 40px;
+}
+
+.cm-bg-slider > b {
+  flex: none;
+  width: 36px;
+  text-align: right;
+  font-weight: 400;
+  color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 小尺寸滑杆：4px 轨 + 12px 圆点，比编辑器里的 RangeSlider 细一圈 */
+.cm-bg-slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--c-line);
+  outline: none;
+  cursor: pointer;
+}
+
+.cm-bg-slider input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: none;
+  background: var(--c-accent);
+  cursor: pointer;
+}
+
+.cm-bg-slider input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: none;
+  background: var(--c-accent);
+  cursor: pointer;
 }
 
 .cm-seg {
