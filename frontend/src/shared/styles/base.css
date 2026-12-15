@@ -45,3 +45,15 @@ html.ic-media-dragging,
 html.ic-media-dragging * {
   cursor: copy !important;
 }
+
+/* 对话面板是 FloatingWindow 系弹窗（新建对话 / 安装技能 / 技能详情 / agent 设置）
+   的共同宿主。这类弹窗是 position:fixed + left/top:50%，落点取决于「最近的包含块祖先」：
+   neon / paper 下面板的 backdrop-filter 会把它困在面板里，弹窗贴着面板；
+   gameboy / crt / pixel / blueprint / contrast 这些主题全局关毛玻璃
+   （html[data-theme=X] * { backdrop-filter: none !important }）后面板失去这个
+   属性，弹窗脱锚跑到视口正中，同一个弹窗在不同主题下行为不一致。
+   这里给面板一个不依赖主题的 transform 包含块，八套主题下弹窗都稳定贴面板
+   （遮罩跟着一起被困在面板内，与暗/亮主题现有观感一致） */
+.agent-panel {
+  transform: translateZ(0);
+}

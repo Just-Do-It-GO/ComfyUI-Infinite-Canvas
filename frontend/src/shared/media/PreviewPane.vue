@@ -1,4 +1,9 @@
 <template>
+  <!-- 全屏态要挂到 body：.asset-panel / .ap-preview 在玻璃主题下带磨砂
+       （backdrop-filter），而 backdrop-filter 会让元素成为 fixed 后代的包含块，
+       fixed inset 0 被困在面板里，「全屏」就只有面板那么大。disabled 时保持
+       原 DOM 位置，非全屏的布局完全不变。和 TimelineEditor 同一套处理。 -->
+  <Teleport to="body" :disabled="!fullscreen">
   <div
     ref="stageEl"
     class="preview-stage"
@@ -120,6 +125,7 @@
       </button>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup>

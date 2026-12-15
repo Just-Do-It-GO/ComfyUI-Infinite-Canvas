@@ -1298,7 +1298,9 @@ function onEsc(event) {
      不抬的话这个圆钮正好压在 chip 上 */
   transition: bottom 0.18s ease;
   margin-left: -13px;
-  z-index: 4;
+  /* 层级压到 z2：模型列表等弹层看着是 z15，实际被困在 .ap-field-bar（z3）
+     的堆叠上下文里，按钮比它高就会盖在弹层上；z2 仍高于正文、技能条 */
+  z-index: 2;
   width: 26px;
   height: 26px;
   display: grid;

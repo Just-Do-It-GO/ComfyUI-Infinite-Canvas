@@ -6,7 +6,7 @@
       <PreviewPane
         :key="preview.index"
         :item="preview.media[preview.index]"
-        :media="preview.media.length > 1 ? preview.media : []"
+        :media="preview.media"
         :index="preview.index"
         @select="preview.index = $event"
       />
@@ -50,6 +50,9 @@ watch(currentId, () => closePreview());
   flex: 1;
   min-width: 0;
   border-radius: 0;
+  /* 底由 .ap-preview 统一刷：stage 自带一层 6% 白底，叠上去会在
+     24px padding 环里显出一圈色差、中间亮一块"小一圈的矩形" */
+  background: transparent;
 }
 
 /* 退出按钮：位置和样式照抄节点的 .preview-exit，用户不用重新找 */
