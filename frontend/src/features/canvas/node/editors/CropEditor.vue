@@ -2,11 +2,7 @@
   <div class="editor">
     <!-- 参数控件挂到右侧控制列 -->
     <Teleport v-if="controlsEl" :to="controlsEl">
-      <select v-model="ratioKey" class="ratio-select" @change="applyRatio">
-        <option v-for="option in ratioOptions" :key="option.key" :value="option.key">
-          {{ option.label }}
-        </option>
-      </select>
+      <SelectBox v-model="ratioKey" class="ratio-select" :options="ratioSelectOptions" @change="applyRatio" />
       <span class="editor-size">{{ sizeText }}</span>
     </Teleport>
     <!-- 应用按钮挂到右侧底部 -->
@@ -62,6 +58,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { canvasToBlob, clamp, loadImage } from "../../../../shared/utils/image.js";
+import SelectBox from "../../../../ui/SelectBox.vue";
 
 const props = defineProps({
   src: { type: String, required: true },
@@ -90,6 +87,9 @@ const ratioOptions = [
   { key: "16:9", label: "16:9" },
   { key: "9:16", label: "9:16" },
 ];
+
+// 下拉组件统一吃 { value, label }
+const ratioSelectOptions = ratioOptions.map((option) => ({ value: option.key, label: option.label }));
 
 const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 

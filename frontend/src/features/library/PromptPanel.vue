@@ -119,9 +119,7 @@
   <div class="lib-compose">
     <div class="compose-box">
       <div class="compose-head">
-        <select v-model="draftType" class="compose-type">
-          <option v-for="type in PROMPT_TYPES" :key="type" :value="type">{{ type }}</option>
-        </select>
+        <SelectBox v-model="draftType" class="compose-type" :options="PROMPT_TYPES" />
         <input
           v-model="draftName"
           class="compose-name"
@@ -159,6 +157,7 @@
 <script setup>
 import { nextTick, onMounted, ref, watch } from "vue";
 import "./styles/dock-shared.css";
+import SelectBox from "../../ui/SelectBox.vue";
 import { useLibrary } from "./useLibrary.js";
 import {
   PROMPT_TYPES,

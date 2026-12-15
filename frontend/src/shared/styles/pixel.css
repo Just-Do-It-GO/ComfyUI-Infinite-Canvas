@@ -55,6 +55,7 @@ html[data-theme="pixel"] .canvas-menu .cm-pop,
 html[data-theme="pixel"] .library-dock .library-panel,
 html[data-theme="pixel"] .agent-panel,
 html[data-theme="pixel"] .node-panel,
+html[data-theme="pixel"] .panel-workflows,
 html[data-theme="pixel"] .float-window,
 html[data-theme="pixel"] .ap-preview {
   box-shadow: 4px 4px 0 #000 !important;

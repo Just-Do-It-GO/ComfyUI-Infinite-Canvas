@@ -33,6 +33,7 @@ html[data-theme="gameboy"] .canvas-menu .cm-pop,
 html[data-theme="gameboy"] .library-dock .library-panel,
 html[data-theme="gameboy"] .agent-panel,
 html[data-theme="gameboy"] .node-panel,
+html[data-theme="gameboy"] .panel-workflows,
 html[data-theme="gameboy"] .float-window,
 html[data-theme="gameboy"] .ap-preview {
   box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.55) !important;

@@ -53,15 +53,13 @@
           <span class="switch-track"><span class="switch-thumb" /></span>
         </label>
 
-        <select
+        <SelectBox
           class="lora-input lora-pick"
-          :value="row.lora"
-          @change="patchRow(i, { lora: $event.target.value })"
+          :model-value="row.lora"
+          :options="selectOptionsOf(row)"
+          @change="patchRow(i, { lora: $event })"
           @keydown.stop
-        >
-          <option v-if="!row.lora" value="" disabled>选择 LoRA</option>
-          <option v-for="name in optionsOf(row)" :key="name" :value="name">{{ name }}</option>
-        </select>
+        />
 
         <input
           class="lora-input lora-num"
@@ -121,6 +119,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useLoras } from "../../../library/useLoras.js";
+import SelectBox from "../../../../ui/SelectBox.vue";
 
 // 值是 ND Super LoRA Loader 的 lora_bundle：JSON 字符串数组
 const props = defineProps({
@@ -249,6 +248,13 @@ function removeRow(index) {
 function optionsOf(row) {
   if (row.lora && !loras.value.includes(row.lora)) return [row.lora, ...loras.value];
   return loras.value;
+}
+
+// 下拉的选项：还没选 LoRA 时补一个不可点的占位项
+function selectOptionsOf(row) {
+  const options = optionsOf(row).map((name) => ({ value: name, label: name }));
+  if (!row.lora) options.unshift({ value: "", label: "选择 LoRA", disabled: true });
+  return options;
 }
 
 // 行数变化（增删）或展开状态变化后重新量高度，展开时 max-height 才能跟着内容走
@@ -398,7 +404,10 @@ onMounted(async () => {
 }
 
 .lora-pick {
-  flex: 1 1 auto;
+  /* 基准宽度必须是 0：auto 会按各自 LoRA 名字的长度取基准，
+     长名字的行下拉框就被撑得更宽，几行之间参差不齐。
+     增长系数比触发词大一档：文件名普遍很长，多给它一些宽度 */
+  flex: 3 1 0;
   min-width: 0;
   max-width: none;
   padding: 0 6px;
@@ -411,8 +420,8 @@ onMounted(async () => {
 }
 
 .lora-words {
-  flex: 1 1 120px;
-  min-width: 80px;
+  flex: 1 1 56px;
+  min-width: 48px;
   padding: 0 6px;
 }
 

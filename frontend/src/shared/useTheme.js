@@ -60,7 +60,12 @@ function readStoredTheme() {
 
 // 模块级单例：所有组件拿到的都是同一份主题状态
 const theme = ref(readStoredTheme());
-const isLight = computed(() => theme.value === "light");
+
+// 浅色主题：和 tokens.css 里 `color-scheme: light` 的那几套对齐，
+// 加浅色主题时两边一起改。判断「这套主题是不是浅底」都用它，
+// 不要再写 theme === "light"——那只能覆盖最初的亮色主题
+const LIGHT_THEMES = ["light", "pixel", "paper", "ink", "nord", "porcelain", "pastel", "desert"];
+const isLight = computed(() => LIGHT_THEMES.includes(theme.value));
 
 function applyTheme(value) {
   if (typeof document !== "undefined") {

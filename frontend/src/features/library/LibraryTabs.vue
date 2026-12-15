@@ -396,10 +396,15 @@ onBeforeUnmount(() => {
   border-color: var(--c-border-strong);
 }
 
+/* 选中态：浅色主题下 12% 的淡底压在白色胶囊上几乎看不出来，
+   这里把填充提到 22%（按各自的 surface 调，玻璃主题仍是半透明），
+   再用一道 inset 阴影把描边加粗到 2px——不改 border 宽度，
+   选中时胶囊尺寸不会跳 */
 .lib-tab.is-active {
   border-color: var(--c-accent);
-  background: var(--c-accent-weak);
+  background: color-mix(in srgb, var(--c-accent) 22%, var(--c-surface));
   color: var(--c-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--c-accent);
 }
 
 /* 常驻显存胶囊：与右侧胶囊同高同款描边，内容分成显存 / 内存两格 + 清理按钮 */
@@ -509,10 +514,13 @@ onBeforeUnmount(() => {
   border-color: var(--c-border-strong);
 }
 
+/* 菜单胶囊打开态：和上面几个胶囊同一套「选中」观感，
+   浅色主题下也要一眼看出菜单是开着的 */
 .cm-fab.is-open {
   border-color: var(--c-accent);
-  background: var(--c-accent-weak);
+  background: color-mix(in srgb, var(--c-accent) 22%, var(--c-surface));
   color: var(--c-accent-ink);
+  box-shadow: inset 0 0 0 1px var(--c-accent);
 }
 
 .cm-fab svg,

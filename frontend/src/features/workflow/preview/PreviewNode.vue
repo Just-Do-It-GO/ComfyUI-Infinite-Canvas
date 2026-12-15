@@ -1,7 +1,11 @@
 <template>
   <div
     class="preview-node"
-    :class="{ 'is-configurable': data.exposed > 0, 'is-focused': data.focused }"
+    :class="{
+      'is-configurable': data.exposed > 0,
+      'is-focused': data.focused,
+      'on-light': isLight,
+    }"
     :style="{ '--n-hue': data.hue }"
   >
     <Handle type="target" :position="Position.Left" class="preview-handle" />
@@ -18,11 +22,17 @@
 
 <script setup>
 import { Handle, Position } from "@vue-flow/core";
+import { useTheme } from "../../../shared/useTheme.js";
 
 defineProps({
   id: { type: String, required: true },
   data: { type: Object, required: true },
 });
+
+// 亮色主题下节点卡片要转成浅底（暗底 + 深色字 = 看不清）。
+// 用主题元数据里的 isLight 判断，而不是逐个列 html[data-theme="..."]，
+// 以后再加浅色主题不用回来补选择器
+const { isLight } = useTheme();
 </script>
 
 <style scoped>
@@ -102,29 +112,30 @@ defineProps({
   background: hsl(var(--n-hue) 45% 60% / 0.7);
 }
 
-/* 亮色：节点底色变浅，色相保留；标题/类型文字切到主题文字色 */
-html[data-theme="light"] .preview-node {
+/* 亮色主题：节点底色变浅，色相保留；标题/类型文字切到主题文字色。
+   暗底卡片配浅色主题的深色文字是看不清的，所以浅色主题一律走这一套 */
+.preview-node.on-light {
   border-color: hsl(var(--n-hue) 38% 62% / 0.45);
   background: hsl(var(--n-hue) 40% 93%);
 }
 
-html[data-theme="light"] .preview-node:hover {
+.preview-node.on-light:hover {
   border-color: hsl(var(--n-hue) 45% 45%);
 }
 
-html[data-theme="light"] .preview-node.is-configurable {
+.preview-node.on-light.is-configurable {
   border-color: color-mix(in srgb, var(--c-accent) 55%, transparent);
 }
 
-html[data-theme="light"] .preview-node.is-focused {
+.preview-node.on-light.is-focused {
   border-color: var(--c-accent);
 }
 
-html[data-theme="light"] .preview-id {
+.preview-node.on-light .preview-id {
   color: hsl(var(--n-hue) 55% 32%);
 }
 
-html[data-theme="light"] .preview-handle {
+.preview-node.on-light .preview-handle {
   background: hsl(var(--n-hue) 45% 45% / 0.7);
 }
 </style>

@@ -127,17 +127,14 @@
               <!-- 圆钮里直接显示当前数值，不再单独占一列 -->
               <span class="panel-slider-thumb">{{ valueOf(field) }}</span>
             </div>
-            <select
+            <SelectBox
               v-else-if="field.type === 'select'"
               class="panel-select"
-              :value="valueOf(field)"
-              @change="$emit('set-value', field, $event.target.value)"
+              :model-value="valueOf(field)"
+              :options="optionsOf(field)"
+              @change="$emit('set-value', field, $event)"
               @keydown.stop
-            >
-              <option v-for="option in optionsOf(field)" :key="option" :value="option">
-                {{ option }}
-              </option>
-            </select>
+            />
             <label
               v-else-if="field.type === 'switch'"
               class="panel-switch"
@@ -199,6 +196,7 @@
 
 <script setup>
 import { ref } from "vue";
+import SelectBox from "../../../ui/SelectBox.vue";
 import "./styles/panel-widgets.css";
 
 // 指针落点由父级按容器坐标计算，这里把容器交出去

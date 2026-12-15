@@ -142,17 +142,21 @@
           @mouseenter="enterHover"
           @mouseleave="leaveHover"
         >
-          <input
-            v-model="wfQuery"
-            class="wf-search"
-            type="text"
-            placeholder="搜索工作流"
-            spellcheck="false"
-            @mousedown.stop
-            @click.stop
-            @keydown.stop
-            @keyup.stop
-          />
+          <!-- 搜索框和它上方那条内边距一起做吸顶遮罩：只给输入框加背景的话，
+               滚上去的胶囊会从它四周的缝隙里露出来 -->
+          <div class="wf-search-wrap">
+            <input
+              v-model="wfQuery"
+              class="wf-search"
+              type="text"
+              placeholder="搜索工作流"
+              spellcheck="false"
+              @mousedown.stop
+              @click.stop
+              @keydown.stop
+              @keyup.stop
+            />
+          </div>
           <button
             v-for="name in filteredWorkflows"
             :key="name"
@@ -841,16 +845,23 @@ const connectHot = computed(() => {
   position: absolute;
   top: 0;
   right: calc(100% + 10px);
-  /* 比面板矮时也至少露出搜索框 + 8 个：搜索框（约 27px）+ 8 个 pill（约 29px）
-     + 8 个 6px 间距 + 上下 2px 内边距；超过这个高度才滚动，
-     不再被节点参数面板的高度压得只剩一两个 */
-  height: max(100%, 306px);
-  width: 132px;
-  padding: 2px;
+  /* 高度固定成「搜索框 + 7 个半胶囊」，不跟随参数面板的高度：
+     面板一变高变矮，列表能露几条就跟着变，找同一个工作流每次都要重新数。
+     组成：上下内边距 8+8、搜索框 26、间距 6、7 个胶囊 7×28、7 个间距 7×6、
+     最后半个胶囊 14、上下边框 2 = 308 */
+  height: 308px;
+  width: 144px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
+  /* 底色比参数面板深一档 + 描边：它悬在画布上，没有底色时
+     背后的节点连线会直接从胶囊之间穿过去，看着像没框住 */
+  border: 1px solid var(--c-line);
+  border-radius: 14px;
+  background: var(--c-inset);
+  box-shadow: 0 10px 24px var(--c-shadow);
   opacity: 0;
   transform: translateX(18px);
   pointer-events: none;
@@ -889,13 +900,21 @@ const connectHot = computed(() => {
   border-color: var(--c-accent);
   background: color-mix(in srgb, var(--c-text) 10%, transparent);
 }
-/* 搜索框：固定在列表顶部，pill 从下面滚过去；底色和 pill 同一套变量。
-   玻璃主题下底色半透明，磨砂交给 glass.css */
-.wf-search {
+/* 搜索区吸顶：负外边距铺满整个列表宽度（含左右和上方的内边距），
+   自己再补回同样的内边距，等于给顶部盖了一块和列表同色的挡板。
+   底部那 6px 用 padding + 负 margin 抵消 flex 的 gap，不改变胶囊间距 */
+.wf-search-wrap {
   position: sticky;
-  top: 0;
+  top: -8px;
   z-index: 1;
   flex: 0 0 auto;
+  margin: -8px -8px -6px;
+  padding: 8px 8px 6px;
+  background: var(--c-inset);
+}
+/* 搜索框：底色和 pill 同一套变量；玻璃主题下底色半透明，磨砂交给 glass.css */
+.wf-search {
+  display: block;
   width: 100%;
   box-sizing: border-box;
   padding: 5px 8px;

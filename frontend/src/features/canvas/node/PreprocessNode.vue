@@ -262,15 +262,13 @@
         />
 
         <div class="pp-wf nodrag">
-          <select
+          <SelectBox
             class="pp-input pp-select pp-wf-select"
-            :value="shot.workflow"
-            @change="pickWorkflow(shot, $event.target.value)"
+            :model-value="shot.workflow"
+            :options="workflowOptions(shot)"
+            @change="pickWorkflow(shot, $event)"
             @mousedown.stop
-          >
-            <option v-if="!shot.workflow" value="">选择工作流</option>
-            <option v-for="name in workflowNames" :key="name" :value="name">{{ name }}</option>
-          </select>
+          />
           <button
             class="pp-propagate"
             type="button"
@@ -330,17 +328,14 @@
               @input="setShotValue(shot, field, $event.target.value)"
               @keydown.stop
             />
-            <select
+            <SelectBox
               v-else-if="field.type === 'select'"
               class="pp-input pp-select"
-              :value="shotValue(shot, field)"
-              @change="setShotValue(shot, field, $event.target.value)"
+              :model-value="shotValue(shot, field)"
+              :options="shotOptions(shot, field)"
+              @change="setShotValue(shot, field, $event)"
               @mousedown.stop
-            >
-              <option v-for="option in shotOptions(shot, field)" :key="option" :value="option">
-                {{ option }}
-              </option>
-            </select>
+            />
             <label
               v-else-if="field.type === 'switch'"
               class="pp-switch"
@@ -531,6 +526,7 @@ import { toast } from "../../../shared/useToast.js";
 import { resolutionSize } from "../utils/bbox.js";
 import { matchShortcut } from "../../../shared/keyboard/keymap.js";
 import { fetchWorkflowFields, fetchWorkflows } from "../../../shared/api/workflows.js";
+import SelectBox from "../../../ui/SelectBox.vue";
 
 const props = defineProps({
   id: { type: String, required: true },
@@ -751,6 +747,13 @@ function removePoolItem(index) {
 const workflowNames = ref([]);
 const fieldsByWorkflow = ref({});
 const fieldRequests = new Map();
+
+// 工作流下拉的选项：还没选工作流时补一个空值占位项
+function workflowOptions(shot) {
+  const options = workflowNames.value.map((name) => ({ value: name, label: name }));
+  if (!shot.workflow) options.unshift({ value: "", label: "选择工作流" });
+  return options;
+}
 
 async function loadWorkflowNames() {
   try {

@@ -17,6 +17,9 @@ html[data-theme="glass"] .agent-fab,
 html[data-theme="glass"] .canvas-menu .cm-pop,
 html[data-theme="glass"] .library-dock .library-panel,
 html[data-theme="glass"] .node-panel,
+/* 节点参数面板左侧悬浮的工作流列表：底是 --c-inset（25% 黑），
+   不糊的话背后的节点连线会直接穿过来 */
+html[data-theme="glass"] .panel-workflows,
 /* 节点上的编辑面板（裁切 / 扩图 / 素材卡）和全屏预览浮层：
    底也是 6% 白令牌，不糊的话画布整层透过来 */
 html[data-theme="glass"] .asset-panel,
@@ -35,6 +38,20 @@ html[data-theme="glass"] .mem-pill {
 /* 节点上方的扇形操作按钮：小圆钮自带 9% 白底，画布上的节点/文字会穿过来；
    只补磨砂，阴影沿用组件自己的，不挂面板那档大阴影 */
 html[data-theme="glass"] .fan-btn {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+/* 参数面板左侧的工作流列表：和参数面板同一档磨砂（上面那条规则已给了），
+   但 --c-inset 只有 25% 黑，太透了，就着画布看还是能看出底下的节点。
+   这里把底色压到 0.7 左右，等于参数面板的观感再深一档；
+   吸顶的搜索区要更接近不透（0.94），否则滚上去的胶囊会从搜索框底下透出来 */
+html[data-theme="glass"] .panel-workflows {
+  background: rgba(9, 12, 20, 0.7);
+}
+
+html[data-theme="glass"] .wf-search-wrap {
+  background: rgba(9, 12, 20, 0.94);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
@@ -112,4 +129,13 @@ html[data-theme="glass"] .ap-jump:hover {
 html[data-theme="glass"] .wf-search {
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* 自绘下拉（SelectBox）的弹层：底是半透明的 --c-panel，不糊的话底下的
+   节点面板 / 画布文字会穿过来。它挂载在 body 上，不在任何面板内部，
+   不存在嵌套挡模糊的问题 */
+html[data-theme="glass"] .selbox-pop {
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }

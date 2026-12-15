@@ -164,9 +164,11 @@
             <div class="as-card-title">对话参数</div>
             <div class="as-field is-inline">
               <span class="as-label">上下文</span>
-              <select v-model.number="active.context_turns" class="as-input as-select">
-                <option v-for="n in [5, 10, 20, 30, 50]" :key="n" :value="n">最近 {{ n }} 轮</option>
-              </select>
+              <SelectBox
+                v-model="active.context_turns"
+                class="as-input as-select"
+                :options="contextTurnOptions"
+              />
               <span class="as-divider" aria-hidden="true" />
               <input
                 v-model.number="active.context_tokens"
@@ -277,11 +279,11 @@
               <div class="as-row">
                 <span class="as-label">默认档</span>
                 <div class="as-row-body">
-                  <select v-model="active.thinking_default" class="as-input as-select as-narrow">
-                    <option v-for="v in active.thinking_values" :key="v" :value="v">
-                      {{ v === "default" ? "默认（不发参数）" : v }}
-                    </option>
-                  </select>
+                  <SelectBox
+                    v-model="active.thinking_default"
+                    class="as-input as-select as-narrow"
+                    :options="thinkingOptions(active)"
+                  />
                   <!-- 可选值直接跟在默认档后面：选的和列的是同一批档位，拆两行反而要多看一处 -->
                   <div class="as-chips">
                     <span v-for="v in active.thinking_values" :key="v" class="as-chip">
@@ -372,10 +374,7 @@
 
       <div class="as-foot">
         <span class="as-label">默认模型</span>
-        <select v-model="defaultKey" class="as-input as-select as-default">
-          <option v-for="opt in defaultOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-          <option v-if="!defaultOptions.length" value="">（还没有可用模型）</option>
-        </select>
+        <SelectBox v-model="defaultKey" class="as-input as-select as-default" :options="modelOptions" />
         <span class="as-msg" :class="{ 'is-error': error }">{{ message }}</span>
         <button class="as-btn is-accent" type="button" :disabled="saving" @click="save">
           {{ saving ? "保存中…" : "保存" }}
@@ -392,6 +391,7 @@ export const meta = { key: "agent-settings", title: "模型配置", order: 4 };
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 import FloatingWindow from "../../../ui/FloatingWindow.vue";
+import SelectBox from "../../../ui/SelectBox.vue";
 import { closeDialog, isDialogOpen } from "../../../shared/dialogState.js";
 import { loadAgentConfig } from "../useAgent.js";
 import { fetchAgentConfig, fetchAgentModels, saveAgentConfig } from "../api.js";
@@ -437,6 +437,20 @@ const defaultKey = computed({
     draft.default = { provider: provider || "", model: model || "" };
   },
 });
+
+// 一个模型都没配时给个占位项，不然下拉是空的
+const modelOptions = computed(() =>
+  defaultOptions.value.length ? defaultOptions.value : [{ value: "", label: "（还没有可用模型）" }]
+);
+
+const contextTurnOptions = [5, 10, 20, 30, 50].map((n) => ({ value: n, label: `最近 ${n} 轮` }));
+
+function thinkingOptions(provider) {
+  return (provider?.thinking_values || []).map((v) => ({
+    value: v,
+    label: v === "default" ? "默认（不发参数）" : v,
+  }));
+}
 
 function resetDraft(data) {
   draft.providers = (data.providers || []).map((p) => ({ ...p, models: [...(p.models || [])] }));

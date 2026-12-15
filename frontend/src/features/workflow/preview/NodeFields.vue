@@ -63,11 +63,12 @@
 
           <div v-if="entry.enabled" class="nf-detail">
             <div class="nf-row">
-              <select v-model="entry.type" class="nf-select" @change="onTypeChange(entry)">
-                <option v-for="item in TYPE_OPTIONS" :key="item.value" :value="item.value">
-                  {{ item.label }}
-                </option>
-              </select>
+              <SelectBox
+                v-model="entry.type"
+                class="nf-select"
+                :options="TYPE_OPTIONS"
+                @change="onTypeChange(entry)"
+              />
               <input
                 v-model="entry.label"
                 class="nf-input"
@@ -148,12 +149,11 @@
             </div>
 
             <div v-if="isSingleMedia(entry.type)" class="nf-row">
-              <select v-model="entry.mediaIndex" class="nf-select nf-select-wide">
-                <option value="">自动（按节点编号顺序）</option>
-                <option v-for="n in MEDIA_INDEX_MAX" :key="n" :value="n - 1">
-                  第 {{ n }} {{ MEDIA_UNITS[entry.type] }}
-                </option>
-              </select>
+              <SelectBox
+                v-model="entry.mediaIndex"
+                class="nf-select nf-select-wide"
+                :options="mediaOptions(entry.type)"
+              />
             </div>
 
             <div v-if="isMediaType(entry.type)" class="nf-note">
@@ -198,6 +198,7 @@ import {
   toNumber as toNum,
 } from "../utils/fieldType.js";
 import { fetchNodeInputs } from "../../../shared/api/workflows.js";
+import SelectBox from "../../../ui/SelectBox.vue";
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -219,6 +220,15 @@ function isCurrentPrimary(entry) {
 }
 
 const emit = defineEmits(["close", "change"]);
+
+// 媒体序号下拉：空串表示「自动」，其余是 1 起的序号对应 0 起的下标
+function mediaOptions(type) {
+  const options = [{ value: "", label: "自动（按节点编号顺序）" }];
+  for (let n = 1; n <= MEDIA_INDEX_MAX; n += 1) {
+    options.push({ value: n - 1, label: `第 ${n} ${MEDIA_UNITS[type]}` });
+  }
+  return options;
+}
 
 const entries = ref([]);
 const enabledCount = computed(() => entries.value.filter((entry) => entry.enabled).length);

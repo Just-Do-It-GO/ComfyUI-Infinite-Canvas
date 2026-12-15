@@ -2,11 +2,7 @@
   <div class="editor">
     <!-- 参数控件挂到右侧控制列 -->
     <Teleport v-if="controlsEl" :to="controlsEl">
-      <select v-model="ratioKey" class="ratio-select" @change="applyRatio">
-        <option v-for="option in ratioOptions" :key="option.key" :value="option.key">
-          {{ option.label }}
-        </option>
-      </select>
+      <SelectBox v-model="ratioKey" class="ratio-select" :options="ratioSelectOptions" @change="applyRatio" />
       <span class="editor-size">{{ sizeText }}</span>
       <span class="editor-tip">拖动边框调整画布范围，拖动画面移动图像位置；按住 Alt/Option 拖动可左右、上下对称扩边</span>
     </Teleport>
@@ -42,6 +38,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { canvasToBlob, clamp, loadImage } from "../../../../shared/utils/image.js";
+import SelectBox from "../../../../ui/SelectBox.vue";
 
 const props = defineProps({
   src: { type: String, required: true },
@@ -76,6 +73,9 @@ const ratioOptions = [
   { key: "16:9", label: "16:9" },
   { key: "9:16", label: "9:16" },
 ];
+
+// 下拉组件统一吃 { value, label }
+const ratioSelectOptions = ratioOptions.map((option) => ({ value: option.key, label: option.label }));
 
 const activeRatio = computed(() => {
   if (ratioKey.value === "free") return 0;
