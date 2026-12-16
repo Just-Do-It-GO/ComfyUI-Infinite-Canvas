@@ -17,6 +17,7 @@ import { defaultWorkflow, ensureWorkflows } from "./graph/workflowCache.js";
 import { useGraphHistory } from "./graph/useGraphHistory.js";
 import { useGraphClipboard } from "./graph/useGraphClipboard.js";
 import { useGraphMediaDrag } from "./graph/useGraphMediaDrag.js";
+import { useGraphSnap } from "./graph/useGraphSnap.js";
 import { useGraphExecution } from "./graph/useGraphExecution.js";
 import { useGraphPreprocess } from "./graph/useGraphPreprocess.js";
 import { useGraphNodes } from "./graph/useGraphNodes.js";
@@ -207,6 +208,16 @@ export function useGraph() {
   });
   const { mediaDropTarget, mediaDrag, mediaDragOverAgent, mediaDragZone } = drag;
 
+  // ------------------------------------------------------------ 拖拽吸附 / 框选对齐
+  const snap = useGraphSnap({
+    flow,
+    nodes,
+    viewport,
+    layoutRevision,
+    boxSelectedIds,
+    captureUndo,
+  });
+
   const connectedSources = computed(() => new Set(edges.value.map((edge) => edge.source)));
   const connectedTargets = computed(() => new Set(edges.value.map((edge) => edge.target)));
 
@@ -222,8 +233,15 @@ export function useGraph() {
   watch(
     () => flow.getSelectedNodes.value.map((node) => node.id).join(","),
     () => {
-      if (!boxSelecting) return;
-      for (const node of flow.getSelectedNodes.value) boxSelectedIds.add(node.id);
+      if (boxSelecting) {
+        for (const node of flow.getSelectedNodes.value) boxSelectedIds.add(node.id);
+        return;
+      }
+      // 框选结束后的选择变化（点单个节点 / 点空白取消 / 逐个加选）：
+      // boxSelectedIds 跟着真实选择走，否则框选虚框没了、对齐条还挂着
+      const selected = new Set(flow.getSelectedNodes.value.map((node) => node.id));
+      for (const id of boxSelectedIds) if (!selected.has(id)) boxSelectedIds.delete(id);
+      for (const id of selected) boxSelectedIds.add(id);
     }
   );
 
@@ -357,6 +375,7 @@ export function useGraph() {
     ...history,
     ...clip,
     ...drag,
+    ...snap,
     nodes,
     edges,
     selectionKeyCode,

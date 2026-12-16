@@ -54,12 +54,33 @@
         <path :d="cutPath" class="cut-line" />
       </svg>
 
+      <!-- 拖拽吸附参考线：跟随视口平移缩放，纯展示不接事件 -->
+      <div v-if="snapGuides.length" class="snap-guides">
+        <div
+          v-for="(guide, i) in snapGuides"
+          :key="i"
+          class="snap-guide"
+          :class="guide.axis === 'y' ? 'snap-guide--h' : 'snap-guide--v'"
+          :style="snapGuideStyle(guide)"
+        />
+      </div>
+
+      <!-- 框选 2 个及以上节点：对齐条浮在框选框正上方，跟着画布平移缩放走 -->
+      <AlignBar
+        v-if="selectionBounds"
+        :count="boxSelectedIds.size"
+        :style="alignBarStyle"
+        @align="alignSelected"
+      />
+
       <!-- 右上角：提示词 / 资产库 面板 -->
       <LibraryDock />
 
       <!-- 底部居中：视图与配置快捷栏 -->
       <TabBar
         :agent-open="agentOpen"
+        :snap="snapEnabled"
+        @toggle-snap="toggleSnap"
         @focus="focusLastNode"
         @fit="fitCanvasView"
         @canvas="openDialog('canvas')"
@@ -110,6 +131,7 @@ import CanvasEdge from "./features/canvas/Edge.vue";
 import CanvasContextMenu from "./features/canvas/CanvasContextMenu.vue";
 import MediaDragGhost from "./features/canvas/MediaDragGhost.vue";
 import TabBar from "./features/canvas/TabBar.vue";
+import AlignBar from "./features/canvas/AlignBar.vue";
 import AgentPanel from "./features/agent/AgentPanel.vue";
 import LibraryDock from "./features/library/LibraryDock.vue";
 import ToastHost from "./ui/ToastHost.vue";
@@ -151,6 +173,26 @@ function connectLinePath(line) {
 // 缩小到 45% 以下时，节点和卡片的阴影基本看不出来，但每一层阴影都要单独合成；
 // 节点一多就是纯 GPU 负担，直接关掉
 const isFarZoom = computed(() => (Number(viewport.value?.zoom) || 1) < 0.45);
+
+// 吸附参考线：画布坐标 → 屏幕坐标（和 visibleNodeIds 反推视口用的是同一套变换）
+function snapGuideStyle(guide) {
+  const pan = viewport.value || { x: 0, y: 0, zoom: 1 };
+  const zoom = Number(pan.zoom) || 1;
+  if (guide.axis === "y") {
+    // 横线：定 top，横向从 from 铺到 to
+    return {
+      top: `${guide.at * zoom + pan.y}px`,
+      left: `${guide.from * zoom + pan.x}px`,
+      width: `${(guide.to - guide.from) * zoom}px`,
+    };
+  }
+  // 竖线：定 left，纵向从 from 铺到 to
+  return {
+    left: `${guide.at * zoom + pan.x}px`,
+    top: `${guide.from * zoom + pan.y}px`,
+    height: `${(guide.to - guide.from) * zoom}px`,
+  };
+}
 
 const nodeTypes = {
   workflow: markRaw(WorkflowNode),
@@ -241,7 +283,40 @@ const {
   mediaDragOverAgent,
   selectionKeyCode,
   deleteKeyCode,
+  snapEnabled,
+  snapGuides,
+  toggleSnap,
+  alignSelected,
+  selectionBounds,
 } = useGraph();
+
+// 对齐条位置：选中节点包围盒（画布坐标）→ 屏幕坐标，钉在框上方居中。
+// 上方放不下（贴近视口顶）就翻到框下方；左右也夹在可视范围内。
+const alignBarStyle = computed(() => {
+  const box = selectionBounds.value;
+  if (!box) return {};
+  const pan = viewport.value || { x: 0, y: 0, zoom: 1 };
+  const zoom = Number(pan.zoom) || 1;
+  const halfBar = 130; // 对齐条大约半宽，用于左右夹取
+  const left = Math.min(
+    Math.max((box.x + box.w / 2) * zoom + pan.x, halfBar),
+    Math.max(window.innerWidth - halfBar, halfBar),
+  );
+  const above = box.y * zoom + pan.y - 10;
+  if (above < 56) {
+    // 上方不够放：翻到框选框下方
+    return {
+      left: `${left}px`,
+      top: `${(box.y + box.h) * zoom + pan.y + 10}px`,
+      transform: "translateX(-50%)",
+    };
+  }
+  return {
+    left: `${left}px`,
+    top: `${above}px`,
+    transform: "translate(-50%, -100%)",
+  };
+});
 
 // 影子叠几张卡片由组件自己算尺寸，这里只负责把拖拽状态传进去
 
@@ -1185,5 +1260,27 @@ async function onDrop(event) {
   stroke: #ff3b3b;
   stroke-width: 3;
   stroke-dasharray: none;
+}
+
+/* 拖拽吸附参考线：和切断线一样是纯展示覆盖层，不拦截鼠标事件 */
+.snap-guides {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.snap-guide {
+  position: absolute;
+}
+
+.snap-guide--h {
+  height: 0;
+  border-top: 1px dashed var(--c-accent);
+}
+
+.snap-guide--v {
+  width: 0;
+  border-left: 1px dashed var(--c-accent);
 }
 </style>

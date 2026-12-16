@@ -48,6 +48,35 @@
         </svg>
       </button>
 
+      <!-- 吸附开关：搜索框左边第一个 -->
+      <button
+        class="tb-btn"
+        type="button"
+        :class="{ 'is-on': snap }"
+        :aria-pressed="snap"
+        :title="snap ? '吸附已开启：拖动节点会吸到邻近节点的边线（再点关闭）' : '吸附：拖动节点自动对齐邻近节点的边线'"
+        @click="emit('toggleSnap')"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <!-- 马蹄形磁铁：开口朝下，两脚带磁极头 -->
+          <path
+            d="M6 4v8a6 6 0 0 0 12 0V4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+          />
+          <path
+            d="M6 4h4v4H6zM14 4h4v4h-4z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          />
+          <path d="M3.5 21h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2.5 2.5" />
+        </svg>
+      </button>
+
       <!-- 搜索节点：回车聚焦第一个匹配项，再回车依次跳到下一个 -->
       <input
         v-model="keyword"
@@ -169,9 +198,11 @@ import { ref } from "vue";
 defineProps({
   // Agent 面板是否展开：展开时入口按钮高亮
   agentOpen: { type: Boolean, default: false },
+  // 拖拽吸附开关：开启时左端磁铁按钮高亮
+  snap: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["focus", "fit", "canvas", "assets", "workflow", "locate", "agent"]);
+const emit = defineEmits(["focus", "fit", "canvas", "assets", "workflow", "locate", "agent", "toggleSnap"]);
 
 const keyword = ref("");
 </script>
@@ -239,6 +270,17 @@ const keyword = ref("");
 .tb-btn--primary:hover {
   color: var(--c-accent);
   background: color-mix(in srgb, var(--c-accent) 22%, transparent);
+}
+
+/* 开关型按钮的选中态（吸附磁铁）：主题色底 + 主题色图标 */
+.tb-btn.is-on {
+  color: var(--c-accent);
+  background: color-mix(in srgb, var(--c-accent) 16%, transparent);
+}
+
+.tb-btn.is-on:hover {
+  color: var(--c-accent);
+  background: color-mix(in srgb, var(--c-accent) 26%, transparent);
 }
 
 .tb-sep {
