@@ -741,6 +741,10 @@ onBeforeUnmount(() => {
   border: 1px solid var(--c-line);
   border-radius: 7px;
   background: var(--c-inset);
+  /* 主题显示 4.5 行，超出滚动（滚动条全局隐藏，不显示）；
+     第 5 行露出一半，天然提示「下面还有」 */
+  max-height: 113px; /* 4 行按钮(23px×4) + 3 行距(2px×3) + 半行(≈11.5px) + 上下内边距(2px×2) */
+  overflow-y: auto;
 }
 
 .cm-seg-btn {

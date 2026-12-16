@@ -1,10 +1,10 @@
 /* 玻璃拟态主题的「质感」层。这套主题的令牌本身就是半透明的
    （--c-surface / --c-panel 带 alpha），不补 backdrop-filter 会灰成一片，
    所以这是唯一一套「令牌必须配覆盖层」的主题。
-   只在 data-theme="glass" 下生效 */
+   在 data-theme="glass" / "sunsetglass" / "obsidian" / "auroraglass" 下生效 */
 
 /* 深靛底上压两团冷色光：毛玻璃后面得有东西可「糊」，玻璃才有层次 */
-html[data-theme="glass"] body {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) body {
   background-image: radial-gradient(900px 600px at 15% 0%, rgba(120, 190, 255, 0.18), transparent 60%),
     radial-gradient(800px 600px at 90% 100%, rgba(180, 130, 255, 0.16), transparent 60%);
   background-attachment: fixed;
@@ -12,24 +12,24 @@ html[data-theme="glass"] body {
 
 /* 所有悬浮层：大半径毛玻璃 + 顶部 1px 高光 + 外投影。
    高光那道 inset 阴影是玻璃质感的关键，少了就像半透明纸片 */
-html[data-theme="glass"] .canvas-tabbar,
-html[data-theme="glass"] .agent-fab,
-html[data-theme="glass"] .canvas-menu .cm-pop,
-html[data-theme="glass"] .library-dock .library-panel,
-html[data-theme="glass"] .node-panel,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .canvas-tabbar,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .agent-fab,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .canvas-menu .cm-pop,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .library-dock .library-panel,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .node-panel,
 /* 节点参数面板左侧悬浮的工作流列表：底是 --c-inset（25% 黑），
    不糊的话背后的节点连线会直接穿过来 */
-html[data-theme="glass"] .panel-workflows,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .panel-workflows,
 /* 节点上的编辑面板（裁切 / 扩图 / 素材卡）和全屏预览浮层：
    底也是 6% 白令牌，不糊的话画布整层透过来 */
-html[data-theme="glass"] .asset-panel,
-html[data-theme="glass"] .preview-stage.is-fullscreen,
-html[data-theme="glass"] .float-window,
-html[data-theme="glass"] .ap-preview,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .asset-panel,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .preview-stage.is-fullscreen,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .float-window,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-preview,
 /* 右上角常驻胶囊（快捷键 / 提示词 / 资产库 / 日志 / 菜单 + 显存内存），
    底也是 6% 白令牌，画布上的节点文字会直接穿过来 */
-html[data-theme="glass"] .lib-tab,
-html[data-theme="glass"] .mem-pill {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .lib-tab,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .mem-pill {
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
@@ -37,7 +37,7 @@ html[data-theme="glass"] .mem-pill {
 
 /* 节点上方的扇形操作按钮：小圆钮自带 9% 白底，画布上的节点/文字会穿过来；
    只补磨砂，阴影沿用组件自己的，不挂面板那档大阴影 */
-html[data-theme="glass"] .fan-btn {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .fan-btn {
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
@@ -46,11 +46,11 @@ html[data-theme="glass"] .fan-btn {
    但 --c-inset 只有 25% 黑，太透了，就着画布看还是能看出底下的节点。
    这里把底色压到 0.7 左右，等于参数面板的观感再深一档；
    吸顶的搜索区要更接近不透（0.94），否则滚上去的胶囊会从搜索框底下透出来 */
-html[data-theme="glass"] .panel-workflows {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .panel-workflows {
   background: rgba(9, 12, 20, 0.7);
 }
 
-html[data-theme="glass"] .wf-search-wrap {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .wf-search-wrap {
   background: rgba(9, 12, 20, 0.94);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -60,12 +60,12 @@ html[data-theme="glass"] .wf-search-wrap {
    卡片底只有 6% 白令牌，后面的节点图直接透过来。遮罩压深一档 + 满档磨砂；
    卡片换 0.55 深色压对比。卡片自己不再挂 backdrop-filter——它在遮罩的
    模糊层里面，嵌套会被部分浏览器挡掉，糊的活交给遮罩就够了 */
-html[data-theme="glass"] .nf-mask {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .nf-mask {
   background: rgba(8, 11, 20, 0.66);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
-html[data-theme="glass"] .nf-card {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .nf-card {
   background: var(--c-panel);
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }
@@ -76,13 +76,13 @@ html[data-theme="glass"] .nf-card {
    磨砂挪到 ::before 伪元素上：伪元素只负责糊背景，又不在气泡的祖先链上，
    面板观感不变，气泡的模糊不再被嵌套挡。元素级 blur 置 none 是为了连组件
    自带的 blur(12px) 一起摘掉，避免面板本身仍成为「挡模糊的祖先」 */
-html[data-theme="glass"] .agent-panel {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .agent-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }
 
-html[data-theme="glass"] .agent-panel::before {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .agent-panel::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -99,17 +99,17 @@ html[data-theme="glass"] .agent-panel::before {
    输入统一走这一套，见 shared/confirm.js）：
    背景同样是半透明令牌，不糊的话底下正文会透过来搅得读不清。
    只挂在 data-theme="glass" 下，其他主题表面是不透明的，一行都不碰 */
-html[data-theme="glass"] .cf-box,
-html[data-theme="glass"] .ap-conv,
-html[data-theme="glass"] .ap-msw-pop,
-html[data-theme="glass"] .ap-skill-menu,
-html[data-theme="glass"] .ap-plus-menu,
-html[data-theme="glass"] .ap-usage-pop,
-html[data-theme="glass"] .ap-live-pop,
-html[data-theme="glass"] .ap-think-tip,
-html[data-theme="glass"] .ap-skill-bar,
-html[data-theme="glass"] .ap-jump,
-html[data-theme="glass"] .ap-dot-tip {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .cf-box,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-conv,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-msw-pop,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-skill-menu,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-plus-menu,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-usage-pop,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-live-pop,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-think-tip,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-skill-bar,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-jump,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-dot-tip {
   /* 这些气泡悬浮在同样半透明的 .agent-panel 上，叠一层半透明深色底：
      模糊负责把底下内容糊成柔色块，深色底只负责再压一档对比。
      直接复用 --c-panel（rgba(20,24,38,0.55)），和通用弹窗同一档，
@@ -121,12 +121,12 @@ html[data-theme="glass"] .ap-dot-tip {
 }
 
 /* 圆钮的 hover 填充色选择器比上面的深色兜底低，会被盖掉，单独还原 */
-html[data-theme="glass"] .ap-jump:hover {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-jump:hover {
   background: var(--c-accent);
 }
 
 /* 工作流搜索框吸顶时，下面滚过的 pill 别透出来：磨砂一下 */
-html[data-theme="glass"] .wf-search {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .wf-search {
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
@@ -134,8 +134,423 @@ html[data-theme="glass"] .wf-search {
 /* 自绘下拉（SelectBox）的弹层：底是半透明的 --c-panel，不糊的话底下的
    节点面板 / 画布文字会穿过来。它挂载在 body 上，不在任何面板内部，
    不存在嵌套挡模糊的问题 */
-html[data-theme="glass"] .selbox-pop {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .selbox-pop {
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+/* 晚霞玻璃：把默认冷光换成晚霞的玫瑰 + 琥珀光（同特异度，后写覆盖） */
+html[data-theme="sunsetglass"] body {
+  background-image: radial-gradient(900px 600px at 15% 0%, rgba(255, 140, 100, 0.2), transparent 60%),
+    radial-gradient(800px 600px at 90% 100%, rgba(255, 100, 140, 0.16), transparent 60%),
+    radial-gradient(700px 500px at 50% 55%, rgba(255, 190, 120, 0.08), transparent 65%);
+}
+
+/* 曜金：近黑底上两团香槟金微光，克制而贵 */
+html[data-theme="obsidian"] body {
+  background-image: radial-gradient(900px 600px at 15% 0%, rgba(232, 200, 122, 0.1), transparent 60%),
+    radial-gradient(800px 600px at 90% 100%, rgba(212, 175, 94, 0.07), transparent 60%);
+}
+
+/* 极光玻璃：青绿主极光 + 一缕紫边，夜色里的极光幕 */
+html[data-theme="auroraglass"] body {
+  background-image: radial-gradient(900px 600px at 15% 0%, rgba(63, 214, 168, 0.16), transparent 60%),
+    radial-gradient(800px 600px at 90% 100%, rgba(120, 160, 255, 0.12), transparent 60%),
+    radial-gradient(700px 500px at 60% 40%, rgba(150, 100, 255, 0.07), transparent 65%);
+}
+
+/* iOS 液态玻璃：唯一的浅色玻璃主题。上面玻璃家族的兜底全是深色假设
+   （近黑面板底、黑色 !important 阴影），浅色主题下会脏，这里整段翻过来：
+   html[data-theme=...] + 类选择器比 html:is(...) 多一截特异度，同挂 !important
+   也压得住；body 光晕同理，写在后面直接覆盖 */
+html[data-theme="iosglass"] body {
+  background-image: radial-gradient(900px 600px at 15% 0%, rgba(10, 124, 255, 0.16), transparent 60%),
+    radial-gradient(800px 600px at 90% 100%, rgba(94, 200, 255, 0.18), transparent 60%),
+    radial-gradient(700px 500px at 60% 45%, rgba(255, 150, 190, 0.1), transparent 65%);
+}
+
+/* 工作流列表压到浅色奶白 0.72，吸顶搜索区接近不透（0.94），逻辑同深色版 */
+html[data-theme="iosglass"] .panel-workflows {
+  background: rgba(245, 248, 253, 0.72);
+}
+
+html[data-theme="iosglass"] .wf-search-wrap {
+  background: rgba(248, 250, 254, 0.94);
+}
+
+/* 参数弹窗遮罩：浅蓝灰半透 + 满档磨砂，卡片底走 --c-panel（白 0.55）刚好 */
+html[data-theme="iosglass"] .nf-mask {
+  background: rgba(226, 234, 246, 0.6);
+}
+
+/* ── 边缘折射「挤压感」配方 ────────────────────────────────────
+   真正的位移折射 CSS 做不了（backdrop-filter 不吃位移贴图），
+   但液态玻璃的边缘感本来就是四层光叠出来的：
+   ① 顶缘高光线 ② 左右细亮边 ③ 底部压缩暗带 ④ 内圈辉光环，
+   外圈再挂一层蓝灰柔影当悬浮高度。inset 阴影不占布局，圆角自动贴合 */
+html[data-theme="iosglass"] .lib-tab,
+html[data-theme="iosglass"] .mem-pill {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    inset 1px 0 0 rgba(255, 255, 255, 0.4),
+    inset -1px 0 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 2px rgba(70, 92, 130, 0.22),
+    inset 0 0 10px rgba(255, 255, 255, 0.15),
+    0 6px 20px rgba(70, 92, 130, 0.18) !important;
+}
+
+/* 卡片/弹层：同一配方，外阴影按高度放大 */
+html[data-theme="iosglass"] .nf-card {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    inset 1px 0 0 rgba(255, 255, 255, 0.35),
+    inset -1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 4px rgba(70, 92, 130, 0.2),
+    inset 0 0 16px rgba(255, 255, 255, 0.18),
+    0 20px 44px rgba(70, 92, 130, 0.2) !important;
+}
+
+html[data-theme="iosglass"] .selbox-pop {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    inset 1px 0 0 rgba(255, 255, 255, 0.35),
+    inset -1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 4px rgba(70, 92, 130, 0.2),
+    inset 0 0 16px rgba(255, 255, 255, 0.18),
+    0 16px 36px rgba(70, 92, 130, 0.2) !important;
+}
+
+html[data-theme="iosglass"] .agent-panel {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.7),
+    inset 1px 0 0 rgba(255, 255, 255, 0.35),
+    inset -1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -2px 4px rgba(70, 92, 130, 0.2),
+    inset 0 0 16px rgba(255, 255, 255, 0.18),
+    0 8px 28px rgba(70, 92, 130, 0.18) !important;
+}
+
+/* 面板磨砂在 ::before 上（见上面玻璃家族的说明），饱和提升也要挂在它身上 */
+html[data-theme="iosglass"] .agent-panel::before {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+/* 二级气泡群 + 确认气泡：小一号边缘光，外影同胶囊档 */
+html[data-theme="iosglass"] .cf-box,
+html[data-theme="iosglass"] .ap-conv,
+html[data-theme="iosglass"] .ap-msw-pop,
+html[data-theme="iosglass"] .ap-skill-menu,
+html[data-theme="iosglass"] .ap-plus-menu,
+html[data-theme="iosglass"] .ap-usage-pop,
+html[data-theme="iosglass"] .ap-live-pop,
+html[data-theme="iosglass"] .ap-think-tip,
+html[data-theme="iosglass"] .ap-skill-bar,
+html[data-theme="iosglass"] .ap-jump,
+html[data-theme="iosglass"] .ap-dot-tip {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.65),
+    inset 1px 0 0 rgba(255, 255, 255, 0.35),
+    inset -1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 2px rgba(70, 92, 130, 0.2),
+    inset 0 0 10px rgba(255, 255, 255, 0.15),
+    0 10px 26px rgba(70, 92, 130, 0.18) !important;
+}
+
+/* ==========================================================================
+   硬件主题：专业音频硬件风的拟物质感层。
+   令牌全是实色（tokens.css 的 hardware 块），不做毛玻璃——上面那些
+   html:is(...) 列表永远不要把 "hardware" 加进去，糊上 blur 就不是金属了。
+   质感三件套：拉丝金属底板 / 凸起面板的斜面（bevel）/ 按下去的实体按钮。
+   ========================================================================== */
+
+/* 底板：横向细密拉丝纹 + 顶部打光渐晕，像一块拉丝金属机箱面板 */
+html[data-theme="hardware"] body {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px),
+    radial-gradient(1100px 700px at 50% -10%, rgba(255, 255, 255, 0.055), transparent 62%);
+  background-attachment: fixed;
+}
+
+/* 凸起模块面板：顶部受光高光 + 底部暗边 + 落影，整体像一块拧在底板上的模块。
+   再叠一层从上往下的微渐变，平面才不显死板 */
+html[data-theme="hardware"] .canvas-tabbar,
+html[data-theme="hardware"] .cm-pop,
+html[data-theme="hardware"] .library-panel,
+html[data-theme="hardware"] .node-panel,
+html[data-theme="hardware"] .panel-workflows,
+html[data-theme="hardware"] .asset-panel,
+html[data-theme="hardware"] .preview-stage.is-fullscreen,
+html[data-theme="hardware"] .float-window,
+html[data-theme="hardware"] .ap-preview {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 38%, rgba(0, 0, 0, 0.08));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
+    0 8px 20px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* 实体按键档：胶囊、浮动钮、对话框按钮、节点小钮统一给「键帽」斜面 */
+html[data-theme="hardware"] .lib-tab,
+html[data-theme="hardware"] .cm-fab,
+html[data-theme="hardware"] .mem-pill,
+html[data-theme="hardware"] .agent-fab,
+html[data-theme="hardware"] .cm-btn,
+html[data-theme="hardware"] .tool-btn,
+html[data-theme="hardware"] .fan-btn,
+html[data-theme="hardware"] .cm-seg-btn {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.38),
+    0 2px 5px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* 按下 = 真的按下去：下沉 1px + 内外阴影反转，像键帽被压进面板 */
+html[data-theme="hardware"] .cm-btn:active:not(:disabled),
+html[data-theme="hardware"] .tool-btn:active,
+html[data-theme="hardware"] .fan-btn:active,
+html[data-theme="hardware"] .agent-fab:active,
+html[data-theme="hardware"] .lib-tab:active,
+html[data-theme="hardware"] .cm-fab:active {
+  transform: translateY(1px);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05) !important;
+}
+
+/* 输入框 = 凹陷槽位：内阴影让文字像刻在面板里 */
+html[data-theme="hardware"] input,
+html[data-theme="hardware"] textarea,
+html[data-theme="hardware"] select {
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.5),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* 琥珀指示灯：选中态的段控按钮亮一颗暖橙 LED，硬件面板的点睛色 */
+html[data-theme="hardware"] .cm-seg-btn.is-active {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 0 9px color-mix(in srgb, var(--c-accent) 50%, transparent) !important;
+}
+
+/* ==========================================================================
+   黏土主题：亮色 Q 版 3D 拟物（claymorphism）。令牌是奶白实色，不糊玻璃，
+   这里负责软萌质感：糖果色光斑底板 / 厚卡片大圆角 / 胖键帽按钮按压回弹。
+   ========================================================================== */
+
+/* 底板：白灰底上飘两团极淡的灰白光晕，只在角落轻轻提亮，保持净面 */
+html[data-theme="clay"] body {
+  background-image: radial-gradient(800px 560px at 12% -5%, rgba(110, 114, 126, 0.1), transparent 60%),
+    radial-gradient(760px 560px at 95% 105%, rgba(140, 144, 156, 0.08), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* 厚黏土卡片：大圆角 + 顶部纯白软高光 + 底部灰暗唇边 + 三层柔影
+   （贴地影 + 中景影 + 远景散影），像一块厚黏土板浮在桌面上 */
+html[data-theme="clay"] .canvas-tabbar,
+html[data-theme="clay"] .cm-pop,
+html[data-theme="clay"] .library-panel,
+html[data-theme="clay"] .node-panel,
+html[data-theme="clay"] .panel-workflows,
+html[data-theme="clay"] .asset-panel,
+html[data-theme="clay"] .preview-stage.is-fullscreen,
+html[data-theme="clay"] .float-window,
+html[data-theme="clay"] .ap-preview {
+  border-radius: 20px;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -3px 0 rgba(120, 124, 136, 0.14),
+    0 2px 6px rgba(88, 90, 100, 0.1),
+    0 12px 28px rgba(88, 90, 100, 0.18),
+    0 24px 48px rgba(88, 90, 100, 0.1) !important;
+}
+
+/* 胖键帽按钮：顶部一道釉面高光渐变 + 白色顶高光 + 软底唇 + 外浮影，
+   一颗颗鼓出来的软胶键 */
+html[data-theme="clay"] .lib-tab,
+html[data-theme="clay"] .cm-fab,
+html[data-theme="clay"] .mem-pill,
+html[data-theme="clay"] .agent-fab,
+html[data-theme="clay"] .cm-btn,
+html[data-theme="clay"] .tool-btn,
+html[data-theme="clay"] .fan-btn,
+html[data-theme="clay"] .cm-seg-btn {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0) 55%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    inset 0 -4px 6px rgba(120, 124, 136, 0.2),
+    0 5px 12px rgba(88, 90, 100, 0.22) !important;
+}
+
+/* 按压 = 按进软胶里：下沉 2px、底唇压扁、浮影收缩，松手回弹 */
+html[data-theme="clay"] .cm-btn:active:not(:disabled),
+html[data-theme="clay"] .tool-btn:active,
+html[data-theme="clay"] .fan-btn:active,
+html[data-theme="clay"] .agent-fab:active,
+html[data-theme="clay"] .lib-tab:active,
+html[data-theme="clay"] .cm-fab:active {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 5px rgba(120, 124, 136, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.6) !important;
+}
+
+/* 输入框 = 软凹槽：内阴影陷进去，边上留一道白 */
+html[data-theme="clay"] input,
+html[data-theme="clay"] textarea,
+html[data-theme="clay"] select {
+  box-shadow:
+    inset 0 2px 5px rgba(120, 124, 136, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* 糖果橙指示灯：选中的段控按钮裹一圈软橙光晕 */
+html[data-theme="clay"] .cm-seg-btn.is-active {
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.95),
+    0 0 14px color-mix(in srgb, var(--c-accent) 45%, transparent) !important;
+}
+
+/* ==========================================================================
+   莫兰迪主题：低饱和灰蓝雾面。令牌是灰白实色，不糊玻璃，
+   这里只做极轻的雾面质感：面板一层薄雾影，按钮素面，选中态一圈灰蓝光。
+   ========================================================================== */
+
+/* 底板：两团极淡的灰蓝光晕，几乎看不见，只让底色不那么平 */
+html[data-theme="morandi"] body {
+  background-image: radial-gradient(820px 580px at 10% -5%, rgba(129, 149, 168, 0.07), transparent 60%),
+    radial-gradient(780px 580px at 95% 105%, rgba(140, 136, 130, 0.06), transparent 60%);
+  background-attachment: fixed;
+}
+
+/* 面板：素净薄雾影，不加高光不加唇边，保持「灰调子」的安静 */
+html[data-theme="morandi"] .canvas-tabbar,
+html[data-theme="morandi"] .cm-pop,
+html[data-theme="morandi"] .library-panel,
+html[data-theme="morandi"] .node-panel,
+html[data-theme="morandi"] .panel-workflows,
+html[data-theme="morandi"] .asset-panel,
+html[data-theme="morandi"] .preview-stage.is-fullscreen,
+html[data-theme="morandi"] .float-window,
+html[data-theme="morandi"] .ap-preview {
+  box-shadow:
+    0 1px 3px rgba(110, 106, 98, 0.1),
+    0 8px 24px rgba(110, 106, 98, 0.12) !important;
+}
+
+/* 灰蓝指示灯：选中的段控按钮一圈低饱和蓝光，点到为止 */
+html[data-theme="morandi"] .cm-seg-btn.is-active {
+  box-shadow:
+    0 0 10px color-mix(in srgb, var(--c-accent) 32%, transparent) !important;
+}
+
+/* ==========================================================================
+   黛金主题：祖母绿丝绒 + 鎏金装饰艺术。暗色实色不糊玻璃，
+   这里负责金线质感：面板一圈金色发丝细线，选中态一道金辉。
+   ========================================================================== */
+
+/* 面板：细金线描边 + 一丝金色内光，像丝绒盒子里嵌了金框 */
+html[data-theme="artdeco"] .canvas-tabbar,
+html[data-theme="artdeco"] .cm-pop,
+html[data-theme="artdeco"] .library-panel,
+html[data-theme="artdeco"] .node-panel,
+html[data-theme="artdeco"] .panel-workflows,
+html[data-theme="artdeco"] .asset-panel,
+html[data-theme="artdeco"] .preview-stage.is-fullscreen,
+html[data-theme="artdeco"] .float-window,
+html[data-theme="artdeco"] .ap-preview {
+  box-shadow:
+    inset 0 0 0 1px rgba(201, 168, 96, 0.28),
+    inset 0 1px 0 rgba(243, 236, 217, 0.06),
+    0 10px 30px rgba(3, 7, 5, 0.45) !important;
+}
+
+/* 鎏金点缀：选中的段控按钮一圈金辉，按钮浮起时顶上一道金线 */
+html[data-theme="artdeco"] .cm-seg-btn.is-active {
+  box-shadow:
+    inset 0 0 0 1px rgba(201, 168, 96, 0.55),
+    0 0 12px rgba(201, 168, 96, 0.28) !important;
+}
+
+html[data-theme="artdeco"] .lib-tab,
+html[data-theme="artdeco"] .cm-fab,
+html[data-theme="artdeco"] .cm-btn,
+html[data-theme="artdeco"] .tool-btn,
+html[data-theme="artdeco"] .fan-btn {
+  box-shadow:
+    inset 0 1px 0 rgba(201, 168, 96, 0.14),
+    0 2px 8px rgba(3, 7, 5, 0.4) !important;
+}
+
+/* ==========================================================================
+   包豪斯主题：几何构成主义。亮色实色不糊玻璃，
+   这里负责硬派构成：黑色硬边偏移投影 / 按压下沉 / 选中态黑块反白。
+   ========================================================================== */
+
+/* 面板：黑硬边 + 直角偏移影，一块块悬在纸面上的构成板 */
+html[data-theme="bauhaus"] .canvas-tabbar,
+html[data-theme="bauhaus"] .cm-pop,
+html[data-theme="bauhaus"] .library-panel,
+html[data-theme="bauhaus"] .node-panel,
+html[data-theme="bauhaus"] .panel-workflows,
+html[data-theme="bauhaus"] .asset-panel,
+html[data-theme="bauhaus"] .preview-stage.is-fullscreen,
+html[data-theme="bauhaus"] .float-window,
+html[data-theme="bauhaus"] .ap-preview {
+  border-radius: 6px;
+  box-shadow:
+    4px 4px 0 rgba(28, 28, 28, 0.9),
+    0 0 0 1px rgba(28, 28, 28, 0.9) !important;
+}
+
+/* 按钮：小一号硬影，悬停不软、按下就「贴到纸面上」 */
+html[data-theme="bauhaus"] .lib-tab,
+html[data-theme="bauhaus"] .cm-fab,
+html[data-theme="bauhaus"] .mem-pill,
+html[data-theme="bauhaus"] .agent-fab,
+html[data-theme="bauhaus"] .cm-btn,
+html[data-theme="bauhaus"] .tool-btn,
+html[data-theme="bauhaus"] .fan-btn,
+html[data-theme="bauhaus"] .cm-seg-btn {
+  border-radius: 4px;
+  box-shadow:
+    3px 3px 0 rgba(28, 28, 28, 0.9),
+    0 0 0 1px rgba(28, 28, 28, 0.9) !important;
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+
+/* 按压 = 压进纸面：位移吃掉投影，干净利落无回弹软感 */
+html[data-theme="bauhaus"] .cm-btn:active:not(:disabled),
+html[data-theme="bauhaus"] .tool-btn:active,
+html[data-theme="bauhaus"] .fan-btn:active,
+html[data-theme="bauhaus"] .agent-fab:active,
+html[data-theme="bauhaus"] .lib-tab:active,
+html[data-theme="bauhaus"] .cm-fab:active {
+  transform: translate(3px, 3px);
+  box-shadow:
+    0 0 0 1px rgba(28, 28, 28, 0.9) !important;
+}
+
+/* 输入框：黑硬框，没有内阴影，就是一根直角线 */
+html[data-theme="bauhaus"] input,
+html[data-theme="bauhaus"] textarea,
+html[data-theme="bauhaus"] select {
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(28, 28, 28, 0.9);
+}
+
+/* 黄红块反白：选中的段控按钮变成黄底黑字硬块，构成主义点睛 */
+html[data-theme="bauhaus"] .cm-seg-btn.is-active {
+  background: var(--accent-yellow);
+  color: #1c1c1c;
+  box-shadow:
+    2px 2px 0 rgba(28, 28, 28, 0.9),
+    0 0 0 1px rgba(28, 28, 28, 0.9) !important;
 }

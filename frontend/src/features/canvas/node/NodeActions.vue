@@ -370,12 +370,28 @@
                       </button>
                       <button
                         type="button"
-                        class="edit-tool"
+                        class="edit-tool edit-tool-brush"
                         :class="{ 'is-active': editTool === 'brush' }"
                         :title="`画笔（${keyHint('edit.brush')}）`"
                         @click="editTool = 'brush'"
                       >
                         画笔
+                        <!--
+                          自动填充开关嵌在画笔按钮里：开启后，一笔画回归
+                          起点附近（闭合）时自动填满内部。普通笔迹和蒙板笔都生效。
+                        -->
+                        <span
+                          class="edit-switch"
+                          :class="{ 'is-on': autoFill }"
+                          title="自动填充：开启后，画笔一笔画回归起点附近形成闭合图形时，自动填满内部"
+                        >
+                          <input
+                            type="checkbox"
+                            :checked="autoFill"
+                            @change="autoFill = $event.target.checked"
+                          />
+                          <span class="edit-switch-track"><span class="edit-switch-thumb" /></span>
+                        </span>
                       </button>
                       <button
                         type="button"
@@ -481,6 +497,7 @@
                   :mask-opacity="maskStrength"
                   :pan-mode="handMode"
                   :mask-mode="maskMode"
+                  :auto-fill="autoFill"
                   @select="emit('select', $event)"
                   @frame="onExportFrame"
                   @edit-state="onEditState"
@@ -682,6 +699,8 @@ const DEFAULT_MASK_STRENGTH = 45;
 const maskStrength = ref(DEFAULT_MASK_STRENGTH);
 // 蒙板模式：落笔写入红色蒙板层
 const maskMode = ref(false);
+// 自动填充：闭合笔画自动填满内部（普通笔迹和蒙板笔都生效）
+const autoFill = ref(false);
 const EDIT_COLORS = ["#000000", "#ffffff", "#ff3b30", "#ffcc00", "#34c759", "#0a84ff"];
 const previewEdit = reactive({ canUndo: false, canRedo: false, hasStrokes: false, hasMask: false });
 // 按住空格临时进入抓手
@@ -1420,6 +1439,15 @@ async function onMerge(blob, filename) {
 
 .edit-layer-text {
   white-space: nowrap;
+}
+
+/* 填充开关嵌在画笔按钮里：文字 + switch，按钮加宽放下 */
+.edit-tool-brush {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  padding: 0 8px;
 }
 
 .edit-switch {

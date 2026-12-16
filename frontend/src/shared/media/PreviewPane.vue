@@ -157,6 +157,8 @@ const props = defineProps({
   // 镜像预览：只改显示，不动素材本身（应用后由面板生成新图）
   flipX: { type: Boolean, default: false },
   flipY: { type: Boolean, default: false },
+  // 自动填充：开启后，一笔画回归起点附近（闭合图形）时自动填满内部
+  autoFill: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["select", "frame", "edit-state", "mask-strength"]);
@@ -558,6 +560,39 @@ function drawSegment(stroke, from, to) {
   ctx.restore();
 }
 
+// ------------------------------------------------------------ 闭合填充
+// 沿路径描一遍（不 beginPath、不 closePath），供描边和填充共用
+function tracePath(ctx, points) {
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i += 1) {
+    ctx.lineTo(points[i].x, points[i].y);
+  }
+}
+
+// 一笔算不算「闭合图形」：自动填充开着、不是橡皮、点数够画个形状，
+// 且终点回到起点附近。容差取 2 倍笔宽、下限 12 自然像素 ——
+// 放大时不至于要贴得极准，缩小时也不至于随手一划就被判成闭合。
+function isClosedStroke(stroke) {
+  if (!props.autoFill || stroke.tool === "eraser") return false;
+  const pts = stroke.points;
+  if (pts.length < 5) return false;
+  const a = pts[0];
+  const b = pts[pts.length - 1];
+  const gap = Math.hypot(a.x - b.x, a.y - b.y);
+  return gap <= Math.max(stroke.size * 2, 12);
+}
+
+// 把闭合的一笔填充掉。在描边之前调用，填充压在笔迹内缘下面，边缘还是描边。
+function fillClosedStroke(stroke) {
+  const ctx = strokeCtx(stroke);
+  if (!ctx) return;
+  ctx.beginPath();
+  tracePath(ctx, stroke.points);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function onPaintPointerDown(event) {
   // 抓手模式：左键也用来平移
   if (props.panMode) {
@@ -622,6 +657,8 @@ function scheduleMaskRepaint() {
 
 function onPaintUp() {
   if (activeStroke) {
+    // 收笔这一刻判定闭合：标记记在笔画对象上，重画/撤销/恢复都会照着填
+    if (isClosedStroke(activeStroke)) activeStroke.filled = true;
     if (activeStroke.mask) {
       // 这一笔已经实时贴在蒙板层上了，这里只是把它转成正式的一笔
       const done = activeStroke;
@@ -633,6 +670,8 @@ function onPaintUp() {
     } else {
       strokes.value = [...strokes.value, activeStroke];
       redoStack.value = [];
+      // 填充要压在描边下面，实时描的边没法后补，闭合时整层重画一次
+      if (activeStroke.filled) repaintEdits();
     }
     activeStroke = null;
   }
@@ -646,6 +685,8 @@ function repaintEdits() {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   for (const stroke of strokes.value) {
+    // 先填后描：闭合图形的填充在笔迹内缘下面，边缘保持描边
+    if (stroke.filled) fillClosedStroke(stroke);
     if (stroke.points.length === 1) {
       drawDot(stroke, stroke.points[0]);
       continue;
@@ -664,10 +705,14 @@ function paintMaskShape(ctx, stroke) {
     ctx.fill();
     return;
   }
-  ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-  for (let i = 1; i < stroke.points.length; i += 1) {
-    ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+  // 闭合的蒙板笔同样自动填充：先填内部，再描边（描边压在填充上）
+  if (stroke.filled) {
+    tracePath(ctx, stroke.points);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
   }
+  tracePath(ctx, stroke.points);
   ctx.stroke();
 }
 

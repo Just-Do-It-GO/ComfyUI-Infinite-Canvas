@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { request } from "./api/client.js";
 
 const STORAGE_KEY = "infinite-canvas-theme";
-// 顺序就是菜单里选项的顺序（5 列网格自动换行，20 套 = 4 行），加新主题只在这里加一项
+// 顺序就是菜单里选项的顺序（5 列网格自动换行，45 套（菜单里限高滚动显示）），加新主题只在这里加一项
 export const THEMES = [
   "dark",
   "light",
@@ -25,6 +25,31 @@ export const THEMES = [
   "moss",
   "pastel",
   "desert",
+  "sakura",
+  "lava",
+  "deepsea",
+  "matcha",
+  "dusk",
+  "sunsetglass",
+  "obsidian",
+  "titanium",
+  "moonlight",
+  "auroraglass",
+  "mocha",
+  "pine",
+  "navy",
+  "iosglass",
+  "iosglassdark",
+  "cinnabar",
+  "champagne",
+  "celadon",
+  "amethyst",
+  "royalblue",
+  "hardware",
+  "clay",
+  "morandi",
+  "artdeco",
+  "bauhaus",
 ];
 export const THEME_LABELS = {
   dark: "暗色",
@@ -47,6 +72,31 @@ export const THEME_LABELS = {
   moss: "苔绿",
   pastel: "马卡龙",
   desert: "沙漠",
+  sakura: "樱花",
+  lava: "熔岩",
+  deepsea: "深海",
+  matcha: "抹茶",
+  dusk: "暮色",
+  sunsetglass: "晚霞",
+  obsidian: "银曜",
+  titanium: "钛灰",
+  moonlight: "月光",
+  auroraglass: "琉璃",
+  mocha: "摩卡",
+  pine: "松绿",
+  navy: "午夜",
+  iosglass: "液态(亮)",
+  iosglassdark: "液态(暗)",
+  cinnabar: "朱砂",
+  champagne: "香槟",
+  celadon: "青瓷",
+  amethyst: "紫宸",
+  royalblue: "霁蓝",
+  hardware: "硬件",
+  clay: "黏土",
+  morandi: "莫兰迪",
+  artdeco: "黛金",
+  bauhaus: "包豪斯",
 };
 
 function readStoredTheme() {
@@ -64,7 +114,25 @@ const theme = ref(readStoredTheme());
 // 浅色主题：和 tokens.css 里 `color-scheme: light` 的那几套对齐，
 // 加浅色主题时两边一起改。判断「这套主题是不是浅底」都用它，
 // 不要再写 theme === "light"——那只能覆盖最初的亮色主题
-const LIGHT_THEMES = ["light", "pixel", "paper", "ink", "nord", "porcelain", "pastel", "desert"];
+const LIGHT_THEMES = [
+  "light",
+  "pixel",
+  "paper",
+  "ink",
+  "nord",
+  "porcelain",
+  "pastel",
+  "desert",
+  "sakura",
+  "matcha",
+  "moonlight",
+  "iosglass",
+  "champagne",
+  "celadon",
+  "clay",
+  "morandi",
+  "bauhaus",
+];
 const isLight = computed(() => LIGHT_THEMES.includes(theme.value));
 
 function applyTheme(value) {
@@ -116,6 +184,31 @@ const GRID_COLORS = {
   moss: "#1d291b",
   pastel: "#e7ddec",
   desert: "#e2d4ba",
+  sakura: "#ecd9e2",
+  lava: "#2b1414",
+  deepsea: "#12233a",
+  matcha: "#dde5cc",
+  dusk: "#241d33",
+  sunsetglass: "#221420",
+  obsidian: "#15141a",
+  titanium: "#2e323a",
+  moonlight: "#dfe3ea",
+  auroraglass: "#0e211c",
+  mocha: "#2c2115",
+  pine: "#16261f",
+  navy: "#131c30",
+  iosglass: "#c9d4e6",
+  iosglassdark: "#1b2440",
+  cinnabar: "#231619",
+  champagne: "#e4dcc6",
+  celadon: "#d9e5dc",
+  amethyst: "#1e1438",
+  royalblue: "#131a3a",
+  hardware: "#2b2f34",
+  clay: "#e3e3e7",
+  morandi: "#e0ded9",
+  artdeco: "#122019",
+  bauhaus: "#e0dbcf",
 };
 const canvasGridColor = computed(() => GRID_COLORS[theme.value] || GRID_COLORS.dark);
 
