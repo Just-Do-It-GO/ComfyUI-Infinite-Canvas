@@ -257,6 +257,12 @@
         </div>
 
         <div class="pp-prompt-wrap">
+          <!-- 翻译按钮：写回走和手输同一套 onShotPromptInput（合成伪事件） -->
+          <TranslateButton
+            v-if="shot.workflow"
+            :value="shot.prompt"
+            @update="onShotPromptInput(shot, { target: { value: $event } })"
+          />
           <textarea
             class="pp-prompt nodrag nowheel"
             :style="{ height: `${promptHeight(shot)}px` }"
@@ -344,26 +350,33 @@
             <span class="pp-field-label" :title="`#${field.nodeId} ${field.key}`">
               {{ field.label }}
             </span>
-            <textarea
-              v-if="field.type === 'textarea'"
-              class="pp-text nowheel"
-              :style="{ height: `${shotFieldHeight(shot, field)}px` }"
-              :value="shotValue(shot, field)"
-              spellcheck="false"
-              @input="setShotValue(shot, field, $event.target.value)"
-              @keydown.stop
-            />
-            <!-- 多行参数同样能拉高：抓手和主提示词框一致 -->
-            <div
-              v-if="field.type === 'textarea'"
-              class="pp-text-grip"
-              :class="{ 'is-dragging': draggingKey === fieldKey(shot, field) }"
-              title="拖动调整高度"
-              @pointerdown.stop.prevent="startTextResize(fieldKey(shot, field), $event)"
-              @mousedown.stop
-              @click.stop
-            >
-              <span class="pp-text-grip-bar" />
+            <!-- 多行文本：输入框 + 翻译按钮 + 抓手放在同一个相对定位容器里，
+                 按钮才能贴住输入框右上角而不是带标签的字段的右上角 -->
+            <div v-if="field.type === 'textarea'" class="pp-text-box">
+              <textarea
+                class="pp-text nowheel"
+                :style="{ height: `${shotFieldHeight(shot, field)}px` }"
+                :value="shotValue(shot, field)"
+                spellcheck="false"
+                @input="setShotValue(shot, field, $event.target.value)"
+                @keydown.stop
+              />
+              <!-- 多行参数的翻译按钮：直接写回字段值 -->
+              <TranslateButton
+                :value="shotValue(shot, field)"
+                @update="setShotValue(shot, field, $event)"
+              />
+              <!-- 多行参数同样能拉高：抓手和主提示词框一致 -->
+              <div
+                class="pp-text-grip"
+                :class="{ 'is-dragging': draggingKey === fieldKey(shot, field) }"
+                title="拖动调整高度"
+                @pointerdown.stop.prevent="startTextResize(fieldKey(shot, field), $event)"
+                @mousedown.stop
+                @click.stop
+              >
+                <span class="pp-text-grip-bar" />
+              </div>
             </div>
             <SelectBox
               v-else-if="field.type === 'select'"
@@ -560,6 +573,7 @@ import { useLibrary } from "../../library/useLibrary.js";
 import { FILE_ASSET_DRAG_TYPE } from "../../../shared/assetDrag.js";
 import { setDragPreview } from "../../../shared/dragPreview.js";
 import { toast } from "../../../shared/useToast.js";
+import TranslateButton from "../../../shared/TranslateButton.vue";
 import { resolutionSize } from "../utils/bbox.js";
 import { matchShortcut } from "../../../shared/keyboard/keymap.js";
 import { fetchWorkflowFields, fetchWorkflows } from "../../../shared/api/workflows.js";
@@ -2055,7 +2069,13 @@ html[data-theme="light"] .pp-node {
   position: relative;
 }
 
+/* 多行文本容器：翻译按钮和抓手都以它为定位基准 */
+.pp-text-box {
+  position: relative;
+}
+
 .pp-prompt-wrap {
+  position: relative;
   display: flex;
 }
 

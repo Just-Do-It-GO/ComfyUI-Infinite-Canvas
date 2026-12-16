@@ -60,27 +60,35 @@
               </svg>
             </span>
 
-            <textarea
-              v-if="field.type === 'textarea'"
-              class="panel-text"
-              :style="{ height: `${fieldHeightOf(field)}px` }"
-              :value="valueOf(field)"
-              :placeholder="field.label"
-              spellcheck="false"
-              @input="$emit('set-value', field, $event.target.value)"
-              @keydown.stop
-            />
-            <!-- 提示词以外的多行文本：底部居中一条抓手，和主提示词框同一个样子 -->
-            <div
-              v-if="field.type === 'textarea'"
-              class="panel-text-grip"
-              :class="{ 'is-dragging': fieldResizing === field.id }"
-              title="拖动调整高度"
-              @pointerdown.stop.prevent="$emit('field-resize-start', field, $event)"
-              @mousedown.stop
-              @click.stop
-            >
-              <span class="panel-text-grip-bar" />
+            <!-- 多行文本：输入框 + 翻译按钮 + 抓手放在同一个相对定位容器里，
+                 按钮贴住输入框右上角；外层字段上面还有标签行 -->
+            <div v-if="field.type === 'textarea'" class="panel-field-box">
+              <textarea
+                class="panel-text"
+                :style="{ height: `${fieldHeightOf(field)}px` }"
+                :value="valueOf(field)"
+                :placeholder="field.label"
+                spellcheck="false"
+                @input="$emit('set-value', field, $event.target.value)"
+                @keydown.stop
+              />
+              <!-- 多行参数的翻译按钮：写回走已有的 set-value 通道 -->
+              <TranslateButton
+                v-if="!preview"
+                :value="valueOf(field)"
+                @update="$emit('set-value', field, $event)"
+              />
+              <!-- 提示词以外的多行文本：底部居中一条抓手，和主提示词框同一个样子 -->
+              <div
+                class="panel-text-grip"
+                :class="{ 'is-dragging': fieldResizing === field.id }"
+                title="拖动调整高度"
+                @pointerdown.stop.prevent="$emit('field-resize-start', field, $event)"
+                @mousedown.stop
+                @click.stop
+              >
+                <span class="panel-text-grip-bar" />
+              </div>
             </div>
             <input
               v-else-if="field.type === 'text'"
@@ -189,6 +197,7 @@
 <script setup>
 import { ref } from "vue";
 import SelectBox from "../../../ui/SelectBox.vue";
+import TranslateButton from "../../../shared/TranslateButton.vue";
 import "./styles/panel-widgets.css";
 
 // 指针落点由父级按容器坐标计算，这里把容器交出去
@@ -229,6 +238,10 @@ const emit = defineEmits(["dragover", "dragleave", "drop", "grip-down", "label-c
   gap: 4px;
   flex: 0 0 auto;
   max-width: 100%;
+}
+/* 多行文本容器：翻译按钮和抓手都以它为定位基准 */
+.panel-field-box {
+  position: relative;
 }
 .panel-field-label {
   font-size: 11px;

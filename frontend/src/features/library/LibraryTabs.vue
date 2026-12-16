@@ -246,6 +246,21 @@
             <span>连线流光</span>
             <span class="cm-state">{{ flowOn ? "开" : "关" }}</span>
           </button>
+          <!-- 功能设置：统一的辅助配置入口。左列功能区、右列明细，各功能独立保存 -->
+          <button class="cm-item" type="button" @click.stop="openSettingsDialog">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <path
+                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>功能设置</span>
+          </button>
           <button class="cm-item is-danger" type="button" @click="exitCanvas">
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
               <path
@@ -289,6 +304,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import { useTheme } from "../../shared/useTheme.js";
 import { useCustomBg } from "../../shared/useCustomBg.js";
 import { useLibrary } from "./useLibrary.js";
+import { openDialog } from "../../shared/dialogState.js";
 import {
   freeLabel,
   freeMemory,
@@ -338,6 +354,13 @@ const { panel, menuOpen, toggle, toggleMenu, closeMenu } = useLibrary();
 const flowOn = computed(() => graph?.edgeFlow?.value !== false);
 function toggleFlow() {
   graph?.toggleEdgeFlow?.();
+}
+
+// 功能设置弹窗（dialogs/FeatureSettings.vue），菜单只当入口：
+// 先收菜单再开弹窗，避免弹窗被菜单面板压住
+function openSettingsDialog() {
+  closeMenu();
+  openDialog("settings");
 }
 
 // 被嵌进 ComfyUI 弹窗时通知外层关闭；直接打开页面（本地调试）时退回上一页或 ComfyUI 首页

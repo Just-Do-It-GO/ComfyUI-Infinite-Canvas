@@ -1,6 +1,13 @@
 <template>
         <!-- 提示词框常驻：输入区与底部操作条同一个容器，运行按钮不再跟着面板高度下沉 -->
         <div class="panel-prompt">
+          <!-- 翻译按钮：菜单里打开翻译开关后出现。结果写回走和真实输入一样的
+               input 事件（合成一个带 target.value 的伪事件），父级无需区分来源 -->
+          <TranslateButton
+            v-if="!readonly"
+            :value="value"
+            @update="onTranslate"
+          />
           <textarea
             ref="textareaEl"
             class="panel-text"
@@ -55,6 +62,8 @@
 <script setup>
 import { ref } from "vue";
 
+import TranslateButton from "../../../shared/TranslateButton.vue";
+
 const props = defineProps({
   // 输入框内容 / 占位 / 只读（没选工作流时不可编辑）
   value: { type: String, default: "" },
@@ -69,11 +78,17 @@ const props = defineProps({
   isUploading: { type: Boolean, default: false },
 });
 
-defineEmits(["input", "keydown", "rerun", "run", "resize-start"]);
+const emit = defineEmits(["input", "keydown", "rerun", "run", "resize-start"]);
 
 // 提示词框的元素要给父级：插入提示词 / 收藏快捷键都按光标位置操作
 const textareaEl = ref(null);
 defineExpose({ getTextarea: () => textareaEl.value });
+
+// 翻译结果写回：伪造一个带 target.value 的 input 事件，父级的 onPromptInput
+// 按同一套逻辑记录值 / 撤销点，翻译和手输在数据层面完全一致
+function onTranslate(text) {
+  emit("input", { target: { value: text }, data: "" });
+}
 </script>
 
 <style scoped>

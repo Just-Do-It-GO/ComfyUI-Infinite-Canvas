@@ -89,6 +89,22 @@ def _clean_theme(raw):
     return raw.strip()[:24]
 
 
+# 提示词翻译：百度凭据 + 开关。secret 存盘前由 routes/translate.py 加密
+# （core/secret），这里只做形状清洗，原样保留密文。
+_TRANSLATE_DEFAULTS = {"appid": "", "secret": "", "enabled": False}
+
+
+def _clean_translate(raw):
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        "appid": str(raw.get("appid") or "").strip()[:64],
+        # 密文比明文长不少（enc:v1: 前缀 + base64），上限放宽到 512
+        "secret": str(raw.get("secret") or "")[:512],
+        "enabled": raw.get("enabled") is True,
+    }
+
+
 def _clean_bg_adjust(raw):
     """透明度 / 亮度钳成整数：脏值（None / 字符串 / 越界）回落默认或夹进范围"""
     if not isinstance(raw, dict):
@@ -211,6 +227,8 @@ def _load_settings():
         "edge_flow": True,
         # 主题 id；空串 = 没选过，前端继续用本地首屏值
         "theme": "",
+        # 提示词翻译配置（见 routes/translate.py）
+        "translate": _clean_translate(_TRANSLATE_DEFAULTS),
     }
     path = _settings_path()
     if os.path.isfile(path):
@@ -229,6 +247,7 @@ def _load_settings():
             settings["mem_pill"] = bool(data.get("mem_pill", False))
             settings["edge_flow"] = bool(data.get("edge_flow", True))
             settings["theme"] = _clean_theme(data.get("theme"))
+            settings["translate"] = _clean_translate(data.get("translate"))
             fab = data.get("fab_position")
             if isinstance(fab, dict):
                 try:
@@ -243,7 +262,8 @@ def _load_settings():
 
 
 def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=None,
-                   custom_bg_adjust=None, mem_pill=None, edge_flow=None, theme=None):
+                   custom_bg_adjust=None, mem_pill=None, edge_flow=None, theme=None,
+                   translate=None):
     settings = _load_settings()
     if workflow_order is not None:
         settings["workflow_order"] = [str(name) for name in workflow_order if name]
@@ -261,6 +281,8 @@ def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=No
         settings["edge_flow"] = bool(edge_flow)
     if theme is not None:
         settings["theme"] = _clean_theme(theme)
+    if translate is not None:
+        settings["translate"] = _clean_translate(translate)
     os.makedirs(_data_dir(), exist_ok=True)
     with open(_settings_path(), "w", encoding="utf-8") as handle:
         json.dump(settings, handle, ensure_ascii=False, indent=2)

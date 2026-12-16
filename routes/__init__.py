@@ -44,6 +44,9 @@ from .comfy import (
 from .timeline import (
     timeline_export_start, timeline_export_status, timeline_export_cancel,
 )
+from .translate import (
+    get_translate_config, save_translate_config, translate_text,
+)
 
 
 def register(app):
@@ -125,6 +128,9 @@ def register(app):
             web.get(f"{API_PREFIX}/queue/history", queue_history),
             web.post(f"{API_PREFIX}/free", free_memory),
             web.get(f"{API_PREFIX}/system-stats", system_stats),
+            web.get(f"{API_PREFIX}/translate/config", get_translate_config),
+            web.post(f"{API_PREFIX}/translate/config", save_translate_config),
+            web.post(f"{API_PREFIX}/translate", translate_text),
             web.post(f"{API_PREFIX}/timeline/export", timeline_export_start),
             web.get(f"{API_PREFIX}/timeline/export/{{job_id}}", timeline_export_status),
             web.post(

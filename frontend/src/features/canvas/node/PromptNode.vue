@@ -40,6 +40,12 @@
         @keydown="onBodyKeyDown"
         @blur="endEdit"
       />
+      <!-- 翻译按钮：写回走和手输同一套 onInput（合成伪事件） -->
+      <TranslateButton
+        v-if="editing"
+        :value="data.text || ''"
+        @update="onInput({ target: { value: $event }, data: '' })"
+      />
 
       <NodeControls
         :delete-visible="hovered || selected"
@@ -71,6 +77,7 @@ import { useLibrary } from "../../library/useLibrary.js";
 import { PROMPT_DRAG_TYPE } from "../../../shared/assetDrag.js";
 import { matchShortcut } from "../../../shared/keyboard/keymap.js";
 import { toast } from "../../../shared/useToast.js";
+import TranslateButton from "../../../shared/TranslateButton.vue";
 
 const props = defineProps({
   id: { type: String, required: true },

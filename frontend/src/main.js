@@ -20,6 +20,7 @@ import { useTheme } from "./shared/useTheme.js";
 import { useCustomBg } from "./shared/useCustomBg.js";
 import { hydrateKeymap } from "./shared/keyboard/keymap.js";
 import { loadPrefs } from "./shared/usePrefs.js";
+import { loadTranslate } from "./shared/translate.js";
 import { installAutofillGuard } from "./shared/utils/autofill.js";
 
 // 挂载前先应用主题，避免刷新时闪一下默认暗色
@@ -37,3 +38,5 @@ createApp(App).mount("#app");
 hydrateKeymap();
 // 全局开关偏好（常驻显存胶囊 / 连线流光）也存在后端，启动时拉一次
 loadPrefs();
+// 翻译配置 / 开关同样存后端，启动时拉一次
+loadTranslate();
