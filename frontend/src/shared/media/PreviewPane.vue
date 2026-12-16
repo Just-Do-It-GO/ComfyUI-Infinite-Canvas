@@ -11,12 +11,14 @@
       'is-zoomed': isImage && zoom > 1,
       'is-pannable': isImage && zoom > 1 && !editing,
       'is-editing': editing,
+      'is-pick': pick && isImage && !editing,
       'has-strip': showStrip && isVideo,
       'is-fullscreen': fullscreen,
     }"
     @wheel.prevent="onWheel"
     @pointerdown="onPointerDown"
     @pointermove="onStagePointerMove"
+    @click="onStageClick"
     @contextmenu.prevent
   >
     <CompareView
@@ -140,6 +142,8 @@ const props = defineProps({
   // 对比模式：上游第一条素材 + 是否开启对比
   upstream: { type: Object, default: null },
   comparing: { type: Boolean, default: false },
+  // 吸管模式：点击预览图时把归一化坐标抛给父组件取样
+  pick: { type: Boolean, default: false },
   // 文本类工作流的产物：没有媒体时展示成全文
   text: { type: String, default: "" },
   // 编辑状态：直接在预览图上涂抹
@@ -161,7 +165,7 @@ const props = defineProps({
   autoFill: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["select", "frame", "edit-state", "mask-strength"]);
+const emit = defineEmits(["select", "frame", "edit-state", "mask-strength", "pick-sample"]);
 
 const stageEl = ref(null);
 const compareRef = ref(null);
@@ -234,6 +238,24 @@ function onStagePointerMove(event) {
   brushCursor.x = event.clientX - rect.left;
   brushCursor.y = event.clientY - rect.top;
   brushCursor.visible = true;
+}
+
+// 吸管取样：以显示中的 <img> 为基准换算归一化坐标。
+// 镜像（scaleX/scaleY(-1)）会让视觉左右/上下翻转，nx/ny 要跟着反算；
+// getBoundingClientRect 已含 transform，所以比例本身不受缩放/平移影响
+function onStageClick(event) {
+  if (!props.pick || !isImage.value || props.comparing || props.editing) return;
+  const img = imgEl.value;
+  if (!img || !img.naturalWidth || !img.naturalHeight) return;
+  const rect = img.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  let nx = (event.clientX - rect.left) / rect.width;
+  let ny = (event.clientY - rect.top) / rect.height;
+  if (props.flipX) nx = 1 - nx;
+  if (props.flipY) ny = 1 - ny;
+  nx = Math.min(1, Math.max(0, nx));
+  ny = Math.min(1, Math.max(0, ny));
+  emit("pick-sample", { nx, ny });
 }
 
 watch(
@@ -1114,6 +1136,11 @@ defineExpose({
   border-radius: 12px;
   background: var(--c-surface);
   user-select: none;
+}
+
+/* 吸管模式：十字光标提示「点哪取哪」 */
+.preview-stage.is-pick {
+  cursor: crosshair;
 }
 
 .preview-stage.is-pannable {

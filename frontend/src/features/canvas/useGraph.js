@@ -221,24 +221,21 @@ export function useGraph() {
   const connectedSources = computed(() => new Set(edges.value.map((edge) => edge.source)));
   const connectedTargets = computed(() => new Set(edges.value.map((edge) => edge.target)));
 
-  // Shift 拖拽框选出来的节点只高亮，不展开参数面板（否则一次框选会刷出一排面板）；
-  // 只有主动点击 / 新建的节点才展开，点一下就把它从这份集合里去掉
-  let boxSelecting = false;
-  const offSelectionStart = flow.onSelectionStart(() => {
-    boxSelecting = true;
-  });
-  const offSelectionEnd = flow.onSelectionEnd(() => {
-    boxSelecting = false;
-  });
+  // boxSelectedIds 始终跟真实选择「全量同步」（增 + 删），框选拖动过程中也同步。
+  //
+  // 之前框选拖动期间（onSelectionStart~End 之间）只加不删，目的是让框选出来的节点
+  // 一直留在集合里、不展开参数面板。但这带来一个 bug：Vue Flow 在拖动中会实时取消
+  //  「离开选框」节点的选中态，选框一缩小，这些节点本该从 boxSelectedIds 移除，
+  //  只加不删的分支却把它们留着 → selectionBounds 的包围盒不缩小 → 顶部对齐条
+  //  跟着选框变大而居中、变小却不动（用户实测）。而且拖动结束后选择集已无新变化，
+  //  watch 不再触发，结束后那套全量同步也没机会清理，脏数据一直挂着。
+  //
+  // 改成全程全量同步后，对齐条放大缩小都实时跟随。框选节点不展开参数面板的逻辑
+  //  不受影响：离开选框的节点同时被 Vue Flow 取消 selected，面板照样收起；
+  //  「点一下把节点从框选集合移除、展开面板」由 App.vue 的 rememberNode 单独处理。
   watch(
     () => flow.getSelectedNodes.value.map((node) => node.id).join(","),
     () => {
-      if (boxSelecting) {
-        for (const node of flow.getSelectedNodes.value) boxSelectedIds.add(node.id);
-        return;
-      }
-      // 框选结束后的选择变化（点单个节点 / 点空白取消 / 逐个加选）：
-      // boxSelectedIds 跟着真实选择走，否则框选虚框没了、对齐条还挂着
       const selected = new Set(flow.getSelectedNodes.value.map((node) => node.id));
       for (const id of boxSelectedIds) if (!selected.has(id)) boxSelectedIds.delete(id);
       for (const id of selected) boxSelectedIds.add(id);

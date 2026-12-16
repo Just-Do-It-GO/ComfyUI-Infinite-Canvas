@@ -37,7 +37,7 @@
   <!-- 操作面板：预览 / 裁切 / 扩图 / 宫格编辑 -->
   <Teleport to="body">
     <div v-if="panelOpen" class="asset-mask" @mousedown.self="closePanel">
-      <div class="asset-panel" @mousedown.stop @click.stop @wheel.stop>
+      <div ref="assetPanelEl" class="asset-panel" @mousedown.stop @click.stop @wheel.stop>
         <!-- 关闭按钮放在弹层外框右上角 -->
         <button class="asset-close" type="button" title="关闭" @click="closePanel">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -52,7 +52,7 @@
         </button>
 
         <div class="asset-body">
-          <aside class="asset-side">
+          <aside ref="assetSideEl" class="asset-side">
             <div class="side-tools">
               <button
                 v-for="action in actions"
@@ -119,6 +119,27 @@
                   />
                 </svg>
                 <span>{{ editing ? "退出绘制" : "绘制" }}</span>
+              </button>
+
+              <!-- 调色：PS 曲线风格的调色板；绘制中隐藏，避免和笔迹打架 -->
+              <button
+                v-if="mode === 'preview' && isImage && !editing"
+                class="side-action side-grade"
+                :class="{ 'is-active': grading }"
+                type="button"
+                title="曲线调色"
+                @click="toggleGrade"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <path
+                    d="M3 21c7 0 5-18 18-18"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <span>调色</span>
               </button>
 
               <!-- 蒙板操作：进入蒙板模式后在右侧提供显示/隐藏与反相 -->
@@ -306,7 +327,7 @@
             <div
               ref="applyEl"
               class="side-apply"
-              :class="{ 'is-hidden': mode === 'preview' && !editing && !mirrorPending }"
+              :class="{ 'is-hidden': mode === 'preview' && !editing && !mirrorPending && !gradingPending }"
             >
               <button
                 v-if="mode === 'preview' && editing"
@@ -325,6 +346,24 @@
                 @click="applyMirror"
               >
                 {{ mirrorBusy ? "处理中…" : "应用" }}
+              </button>
+              <button
+                v-if="mode === 'preview' && !editing && gradingPending"
+                class="apply-btn"
+                type="button"
+                :disabled="gradeBusy"
+                @click="applyGrade"
+              >
+                {{ gradeBusy ? "处理中…" : "应用" }}
+              </button>
+              <button
+                v-if="mode === 'preview' && !editing && grading && gradingPending && batchOthers.length"
+                class="apply-btn"
+                type="button"
+                :disabled="gradeBatchBusy"
+                @click="batchOpen = !batchOpen"
+              >
+                {{ gradeBatchBusy ? "批量中…" : "批量…" }}
               </button>
             </div>
           </aside>
@@ -482,11 +521,12 @@
 
                 <PreviewPane
                   ref="previewRef"
-                  :item="current"
+                  :item="previewItem"
                   :media="media"
                   :index="index"
                   :upstream="upstreamFirst"
                   :comparing="comparing"
+                  :pick="gradePick"
                   :flip-x="mirrorH"
                   :flip-y="mirrorV"
                   :text="resultText"
@@ -502,6 +542,32 @@
                   @frame="onExportFrame"
                   @edit-state="onEditState"
                   @mask-strength="maskStrength = $event"
+                  @pick-sample="onPickSample"
+                />
+
+                <!-- 调色曲线面板：组件内部自己 Teleport 到 body 悬浮，
+                     锚点（弹窗外框）用 prop 传入，停靠位置由面板自算 -->
+                <CurveEditor
+                  v-if="grading && isImage"
+                  :curves="gradeCurves"
+                  :channel="gradeChannel"
+                  :histogram="gradeHistogram"
+                  :adjust="gradeAdjust"
+                  :pick="gradePick"
+                  :pick-readout="gradePickReadout"
+                  :compare-hold="gradeCompareHold"
+                  :can-undo="gradePast.length > 0"
+                  :can-redo="gradeFuture.length > 0"
+                  :anchor="assetPanelEl"
+                  :avoid="assetSideEl"
+                  @update:curves="gradeCurves = $event"
+                  @update:channel="gradeChannel = $event"
+                  @update:adjust="onAdjustUpdate"
+                  @update:pick="gradePick = $event"
+                  @compare-hold="gradeCompareHold = $event"
+                  @undo="gradeUndo"
+                  @redo="gradeRedo"
+                  @close="resetGrade"
                 />
               </div>
 
@@ -542,6 +608,45 @@
             </template>
           </div>
         </div>
+
+        <!-- 批量应用调色：把当前参数套到节点里的其他图片上。
+             传送到 body + fixed：弹窗在 .asset-mask（z 999）的层叠上下文里，
+             而调色浮窗 Teleport 到 body 且 z 1001，留在弹窗内会被它整个盖住点不到；
+             批量弹窗自己也上 body、z 压过浮窗，才能勾选操作 -->
+        <Teleport to="body">
+          <div
+            v-if="batchOpen"
+            class="grade-batch"
+            :style="batchStyle"
+            @pointerdown.stop
+            @click.stop
+            @wheel.stop
+          >
+            <div class="grade-batch-title">批量应用调色</div>
+            <div class="grade-batch-list">
+              <label v-for="x in batchOthers" :key="x.i" class="grade-batch-item">
+                <input
+                  type="checkbox"
+                  :checked="batchSel.includes(x.i)"
+                  @change="toggleBatchItem(x.i)"
+                />
+                <span class="grade-batch-name">{{ x.item.name || `素材 ${x.i + 1}` }}</span>
+              </label>
+              <span v-if="!batchOthers.length" class="grade-batch-empty">节点里没有其他图片</span>
+            </div>
+            <div class="grade-batch-actions">
+              <button type="button" class="grade-batch-cancel" @click="batchOpen = false">取消</button>
+              <button
+                type="button"
+                class="grade-batch-ok"
+                :disabled="!batchSel.length || gradeBatchBusy"
+                @click="applyBatch"
+              >
+                {{ gradeBatchBusy ? "处理中…" : `应用所选（${batchSel.length}）` }}
+              </button>
+            </div>
+          </div>
+        </Teleport>
       </div>
     </div>
   </Teleport>
@@ -555,6 +660,19 @@ import CropEditor from "./editors/CropEditor.vue";
 import ExpandEditor from "./editors/ExpandEditor.vue";
 import SplitEditor from "./editors/SplitEditor.vue";
 import MergeEditor from "./editors/MergeEditor.vue";
+import CurveEditor from "./editors/CurveEditor.vue";
+import {
+  LINE_POINTS,
+  DEFAULT_ADJUST,
+  CHANNEL_KEYS,
+  clonePoints,
+  buildChannelLuts,
+  buildHistogram,
+  sampleCurve,
+  isIdentityCurve,
+  hasAdjustEffect,
+  applyGradeToCanvas,
+} from "../../../shared/utils/curve.js";
 import { saveBlob } from "../../../shared/utils/download.js";
 import { comboText, effectiveCombos, getAction, matchShortcut } from "../../../shared/keyboard/keymap.js";
 import { toast } from "../../../shared/useToast.js";
@@ -615,6 +733,10 @@ async function onExportFrame(payload) {
 }
 
 const panelOpen = ref(false);
+// 弹窗外框元素：传给传送到 body 的调色面板当停靠锚点
+const assetPanelEl = ref(null);
+// 弹窗右侧工具栏：调色面板默认停靠位放不下时要避开它，别挡住按钮
+const assetSideEl = ref(null);
 
 // 扇形按钮只在悬停/选中时挂载：节点一多就常驻几百个按钮 DOM，没必要。
 // 先挂载、下一帧再加 is-open，保住展开动画；收起动画结束后再卸载
@@ -661,8 +783,14 @@ const comparing = ref(false);
 const mirrorH = ref(false);
 const mirrorV = ref(false);
 const mirrorPending = computed(() => mirrorH.value || mirrorV.value);
-// 换一张素材就丢掉没应用的镜像，避免「翻着上一张、回过去应用」的错位
-watch(() => props.index, resetMirror);
+// 换一张素材就丢掉没应用的镜像/调色，避免「调着上一张、回过去应用」的错位
+watch(
+  () => props.index,
+  () => {
+    resetMirror();
+    resetGrade();
+  }
+);
 const upstreamFirst = computed(() => props.inputMedia[0] || null);
 const canCompare = computed(() => {
   const own = props.media[0];
@@ -682,8 +810,11 @@ watch(
 
 function toggleCompare() {
   if (!canCompare.value) return;
-  // 对比是「原样」视图，开着镜像时先丢掉未应用的翻转
-  if (!comparing.value) resetMirror();
+  // 对比是「原样」视图，开着镜像/调色时先丢掉未应用的效果
+  if (!comparing.value) {
+    resetMirror();
+    resetGrade();
+  }
   comparing.value = !comparing.value;
 }
 
@@ -725,8 +856,9 @@ function onEditState(state) {
 function toggleEdit() {
   if (!isImage.value) return;
   if (!editing.value) comparing.value = false;
-  // 进出绘制前丢掉没应用的镜像，避免笔迹画在翻转后的底图上
+  // 进出绘制前丢掉没应用的镜像/调色，避免笔迹画在翻转或调过色的底图上
   resetMirror();
+  resetGrade();
   editing.value = !editing.value;
 }
 
@@ -953,6 +1085,12 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onEditKeyDown, true);
   window.removeEventListener("keyup", onEditKeyUp, true);
   window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("keydown", onGradeKeyDown, true);
+  window.removeEventListener("keyup", onGradeKeyUp, true);
+  clearTimeout(gradeTimer);
+  clearTimeout(gradeSaveTimer);
+  clearTimeout(gradeHistTimer);
+  if (gradedObjectUrl) URL.revokeObjectURL(gradedObjectUrl);
 });
 
 const zipRefs = computed(() =>
@@ -1055,6 +1193,7 @@ function trigger(action) {
   showContent.value = false;
   fullscreenOnly.value = false;
   resetMirror();
+  resetGrade();
   mode.value = action.mode || "preview";
   // 每次从图标进入宫格都先落在「分割」
   if (action.key === "grid") gridMode.value = "split";
@@ -1079,6 +1218,7 @@ function closePanel() {
   comparing.value = false;
   editing.value = false;
   resetMirror();
+  resetGrade();
   fullscreenOnly.value = false;
   mode.value = "preview";
 }
@@ -1090,6 +1230,7 @@ function openPreviewPanel() {
   comparing.value = false;
   editing.value = false;
   resetMirror();
+  resetGrade();
   fullscreenOnly.value = true;
   mode.value = "preview";
   nextTick(() => {
@@ -1188,6 +1329,475 @@ async function applyMirror() {
     mirrorBusy.value = false;
   }
 }
+
+// ------------------------------------------------------------ 曲线调色
+// 和镜像同一套流程：调色只改预览，点「应用」才生成新图覆盖素材。
+// 预览实现：四通道曲线 → 各自 256 级 LUT → canvas 重画 → blob URL，顶替 PreviewPane 的素材 url。
+const grading = ref(false);
+// 四通道曲线：复合 RGB + R/G/B 单通道。默认全直线，打开调色不擅自改图
+const gradeCurves = ref({
+  rgb: clonePoints(LINE_POINTS),
+  r: clonePoints(LINE_POINTS),
+  g: clonePoints(LINE_POINTS),
+  b: clonePoints(LINE_POINTS),
+});
+// 当前编辑的通道页签
+const gradeChannel = ref("rgb");
+// 滑杆参数：和曲线共用同一次像素处理
+const gradeAdjust = reactive({ ...DEFAULT_ADJUST });
+const gradeBusy = ref(false);
+const gradeBatchBusy = ref(false);
+const gradedUrl = ref("");
+// 吸管模式：点亮后预览图变十字光标，点一下取样并给当前通道加点
+const gradePick = ref(false);
+const gradePickReadout = ref("");
+// 按住看原图：面板上的眼睛按钮 / 按住 \ 键，松开回调色预览
+const gradeCompareHold = ref(false);
+// 任一通道曲线没动且滑杆没动 = 没效果，不用重生成预览
+const gradeHasEffect = computed(
+  () =>
+    CHANNEL_KEYS.some((key) => !isIdentityCurve(gradeCurves.value[key])) ||
+    hasAdjustEffect(gradeAdjust)
+);
+const gradingPending = computed(() => grading.value && gradeHasEffect.value);
+// 开着调色时 PreviewPane 显示调色图；按住对比时临时回原图。
+// id 保持不变，缩放/拖动状态不会被重置
+const previewItem = computed(() => {
+  const item = current.value;
+  if (!item || !grading.value || !gradedUrl.value) return item;
+  if (gradeCompareHold.value) return item;
+  return { ...item, url: gradedUrl.value };
+});
+
+// ------------------------------------------------------------ 参数持久化 + 撤销/重做
+// 上次参数（曲线/滑杆/通道）存 localStorage，下次开调色接着调；
+// 停靠位存 CurveEditor 自己（ic-grade-dock）
+const GRADE_STORAGE_KEY = "ic-grade-params";
+let gradeSaveTimer = 0;
+let gradeHistTimer = 0;
+// 恢复历史快照时挂起 watcher：不然 undo  itself 会被记成一次新编辑
+let gradeRestoring = false;
+const gradePast = ref([]);
+const gradeFuture = ref([]);
+// 上一次「落定」的状态：编辑会话结束（停顿 500ms）时把它压进撤销栈，
+// 这样拖一条曲线只会记一笔，而不是每帧一条
+let gradeSettled = null;
+
+function gradeSnapshot() {
+  return {
+    curves: JSON.parse(JSON.stringify(gradeCurves.value)),
+    adjust: { ...gradeAdjust },
+  };
+}
+
+function applyGradeSnapshot(snapshot) {
+  gradeRestoring = true;
+  const next = {};
+  for (const key of CHANNEL_KEYS) {
+    const pts = snapshot?.curves?.[key];
+    next[key] =
+      Array.isArray(pts) && pts.length >= 2 ? clonePoints(pts) : clonePoints(LINE_POINTS);
+  }
+  gradeCurves.value = next;
+  Object.assign(gradeAdjust, DEFAULT_ADJUST, snapshot?.adjust || {});
+  gradeSettled = gradeSnapshot();
+  nextTick(() => {
+    gradeRestoring = false;
+  });
+}
+
+function gradeUndo() {
+  if (!gradePast.value.length) return;
+  clearTimeout(gradeHistTimer);
+  gradeFuture.value.push(gradeSnapshot());
+  applyGradeSnapshot(gradePast.value.pop());
+}
+
+function gradeRedo() {
+  if (!gradeFuture.value.length) return;
+  clearTimeout(gradeHistTimer);
+  gradePast.value.push(gradeSnapshot());
+  applyGradeSnapshot(gradeFuture.value.pop());
+}
+
+function loadGradeParams() {
+  try {
+    const raw = localStorage.getItem(GRADE_STORAGE_KEY);
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object") return false;
+    let loaded = false;
+    const next = {};
+    for (const key of CHANNEL_KEYS) {
+      const pts = data.curves?.[key];
+      if (Array.isArray(pts) && pts.length >= 2) {
+        next[key] = clonePoints(pts);
+        loaded = true;
+      } else {
+        next[key] = clonePoints(LINE_POINTS);
+      }
+    }
+    if (!loaded) return false;
+    gradeRestoring = true;
+    gradeCurves.value = next;
+    Object.assign(gradeAdjust, DEFAULT_ADJUST, data.adjust || {});
+    if (CHANNEL_KEYS.includes(data.channel)) gradeChannel.value = data.channel;
+    gradeSettled = gradeSnapshot();
+    nextTick(() => {
+      gradeRestoring = false;
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 参数一变：节流存盘 + 编辑会话落定后记一笔历史
+watch(
+  [gradeCurves, gradeAdjust],
+  () => {
+    if (gradeRestoring) return;
+    clearTimeout(gradeSaveTimer);
+    gradeSaveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(
+          GRADE_STORAGE_KEY,
+          JSON.stringify({
+            curves: gradeCurves.value,
+            adjust: gradeAdjust,
+            channel: gradeChannel.value,
+          })
+        );
+      } catch {
+        // 存储不可用（隐私模式等）就算了，不影响功能
+      }
+    }, 300);
+    clearTimeout(gradeHistTimer);
+    gradeHistTimer = setTimeout(() => {
+      if (gradeSettled) {
+        gradePast.value.push(gradeSettled);
+        if (gradePast.value.length > 60) gradePast.value.shift();
+        gradeFuture.value = [];
+      }
+      gradeSettled = gradeSnapshot();
+    }, 500);
+  },
+  { deep: true }
+);
+
+const GRADE_PREVIEW_INTERVAL = 150;
+let gradeTimer = 0;
+let gradeLastRun = 0;
+let gradedObjectUrl = "";
+// 缓存原图：调曲线时不用每张都重新解码
+let gradeSource = { url: "", image: null };
+// 原图的亮度直方图，画在曲线面板背后当明暗分布参考
+const gradeHistogram = ref(null);
+
+async function ensureGradeSource() {
+  const item = current.value;
+  if (!item) return null;
+  if (gradeSource.url !== item.url || !gradeSource.image) {
+    let image;
+    try {
+      image = await loadImage(item.url);
+    } catch (error) {
+      // 带 CORS 头的加载失败（服务器没回 Access-Control-Allow-Origin、
+      // 或请求需要凭据等）：退回普通加载。普通加载能显示但画布可能被
+      // 污染，直方图/调色预览能不能算要看下面 buildHistogram 的兜底
+      console.warn(
+        "[Infinite-Canvas] 调色源图带 CORS 加载失败，退回普通加载",
+        item.url,
+        error
+      );
+      image = await loadImage(item.url, { plain: true });
+    }
+    gradeSource = { url: item.url, image };
+    try {
+      gradeHistogram.value = buildHistogram(image);
+    } catch (error) {
+      // getImageData 在画布被污染时会抛：直方图画不了，至少留个线索
+      console.warn("[Infinite-Canvas] 直方图计算失败（画布被污染？）", error);
+      gradeHistogram.value = null;
+    }
+  }
+  return gradeSource.image;
+}
+
+function clearGradedUrl() {
+  if (gradedObjectUrl) URL.revokeObjectURL(gradedObjectUrl);
+  gradedObjectUrl = "";
+  gradedUrl.value = "";
+}
+
+// 曲线变化后节流重生成预览图（拖动中约每 150ms 刷一次，停下后再刷一次收尾）
+function scheduleGradePreview() {
+  clearTimeout(gradeTimer);
+  if (!grading.value || !current.value) {
+    clearGradedUrl();
+    return;
+  }
+  // 直方图和曲线无关：开着面板就先算好，拉成直线也能看见分布
+  ensureGradeSource();
+  if (!gradeHasEffect.value) {
+    clearGradedUrl();
+    return;
+  }
+  const wait = Math.max(0, GRADE_PREVIEW_INTERVAL - (Date.now() - gradeLastRun));
+  gradeTimer = setTimeout(() => {
+    gradeLastRun = Date.now();
+    regenerateGradePreview();
+  }, wait);
+}
+
+async function regenerateGradePreview() {
+  const item = current.value;
+  if (!item || item.kind !== "image") return;
+  if (!grading.value || !gradeHasEffect.value) return;
+  try {
+    const image = await ensureGradeSource();
+    if (!image) return;
+    const canvas = applyGradeToCanvas(image, buildChannelLuts(gradeCurves.value), gradeAdjust);
+    const blob = await canvasToBlob(canvas);
+    const url = URL.createObjectURL(blob);
+    if (gradedObjectUrl) URL.revokeObjectURL(gradedObjectUrl);
+    gradedObjectUrl = url;
+    gradedUrl.value = url;
+  } catch (error) {
+    console.warn("[Infinite-Canvas] 调色预览生成失败", error);
+  }
+}
+
+watch([grading, gradeCurves, () => current.value?.url], scheduleGradePreview);
+watch(gradeAdjust, scheduleGradePreview, { deep: true });
+
+function toggleGrade() {
+  if (grading.value) {
+    resetGrade();
+    return;
+  }
+  // 对比视图看的是「原样」，先进调色就退出对比
+  comparing.value = false;
+  // 打开时清历史、恢复上次存的参数（从没存过就回默认直线）
+  gradePast.value = [];
+  gradeFuture.value = [];
+  gradePick.value = false;
+  gradePickReadout.value = "";
+  gradeCompareHold.value = false;
+  if (!loadGradeParams()) {
+    gradeRestoring = true;
+    const next = {};
+    for (const key of CHANNEL_KEYS) next[key] = clonePoints(LINE_POINTS);
+    gradeCurves.value = next;
+    Object.assign(gradeAdjust, DEFAULT_ADJUST);
+    gradeChannel.value = "rgb";
+    gradeSettled = gradeSnapshot();
+    nextTick(() => {
+      gradeRestoring = false;
+    });
+  }
+  grading.value = true;
+}
+
+function resetGrade() {
+  grading.value = false;
+  clearTimeout(gradeTimer);
+  gradeTimer = 0;
+  // 参数不再随面板关闭清零：已持久化到 localStorage，下次打开接着调
+  gradePick.value = false;
+  gradeCompareHold.value = false;
+  clearGradedUrl();
+}
+
+function onAdjustUpdate(next) {
+  Object.assign(gradeAdjust, next);
+}
+
+async function applyGrade() {
+  const item = current.value;
+  if (!item || item.kind !== "image" || gradeBusy.value) return;
+  if (!gradeHasEffect.value) return;
+  gradeBusy.value = true;
+  try {
+    const image = await loadImage(item.url);
+    const canvas = applyGradeToCanvas(image, buildChannelLuts(gradeCurves.value), gradeAdjust);
+    const blob = await canvasToBlob(canvas);
+    const uploaded = await graph.uploadAsset(blob, `${baseName(item.name)}-grade.png`);
+    if (uploaded) graph.replaceMediaItem(props.nodeId, props.index, uploaded);
+    resetGrade();
+  } catch (error) {
+    console.warn("[Infinite-Canvas] 调色失败", error);
+    toast.error("调色失败");
+  } finally {
+    gradeBusy.value = false;
+  }
+}
+
+// ------------------------------------------------------------ 批量应用
+// 把当前调色参数套到节点里的其他图片：勾选后逐张处理、逐张覆盖素材
+const batchOpen = ref(false);
+const batchSel = ref([]);
+const batchOthers = computed(() =>
+  props.media
+    .map((item, i) => ({ item, i }))
+    .filter((x) => x.item && x.item.kind === "image" && x.i !== props.index)
+);
+
+function toggleBatchItem(i) {
+  const at = batchSel.value.indexOf(i);
+  if (at >= 0) batchSel.value.splice(at, 1);
+  else batchSel.value.push(i);
+}
+
+// 批量弹窗跟弹窗右下角对齐（fixed + Teleport 到 body，层叠原因见模板注释）
+const batchStyle = computed(() => {
+  const a = assetPanelEl.value?.getBoundingClientRect?.();
+  if (!a) return { position: "fixed", right: "16px", bottom: "16px", zIndex: 1002 };
+  return {
+    position: "fixed",
+    right: `${Math.max(8, window.innerWidth - a.right + 16)}px`,
+    bottom: `${Math.max(8, window.innerHeight - a.bottom + 16)}px`,
+    zIndex: 1002,
+  };
+});
+
+async function applyBatch() {
+  if (gradeBatchBusy.value || !batchSel.value.length) return;
+  gradeBatchBusy.value = true;
+  try {
+    const luts = buildChannelLuts(gradeCurves.value);
+    let done = 0;
+    for (const i of [...batchSel.value]) {
+      const item = props.media[i];
+      if (!item || item.kind !== "image") continue;
+      try {
+        let image;
+        try {
+          image = await loadImage(item.url);
+        } catch {
+          image = await loadImage(item.url, { plain: true });
+        }
+        const canvas = applyGradeToCanvas(image, luts, gradeAdjust);
+        const blob = await canvasToBlob(canvas);
+        const uploaded = await graph.uploadAsset(blob, `${baseName(item.name)}-grade.png`);
+        if (uploaded) {
+          graph.replaceMediaItem(props.nodeId, i, uploaded);
+          done += 1;
+        }
+      } catch (error) {
+        console.warn("[Infinite-Canvas] 批量调色失败", item?.name, error);
+      }
+    }
+    if (done) toast(`已把调色应用到 ${done} 张图`);
+    else toast.error("批量调色失败");
+    batchOpen.value = false;
+    batchSel.value = [];
+  } finally {
+    gradeBatchBusy.value = false;
+  }
+}
+
+// ------------------------------------------------------------ 吸管拾色
+// PreviewPane 抛来的归一化坐标 → 取 1×1 样值 → 换算成当前通道的值，
+// 在曲线 x=该值 处插一个控制点（y 取曲线现值，不擅自改变图，只是给个抓手）
+function curveValueAt(list, v) {
+  const samples = sampleCurve(list, 200);
+  for (let i = 0; i < samples.length - 1; i += 1) {
+    const a = samples[i];
+    const b = samples[i + 1];
+    if (v <= b.x || i === samples.length - 2) {
+      const span = b.x - a.x || 1;
+      const t = Math.min(1, Math.max(0, (v - a.x) / span));
+      return a.y + (b.y - a.y) * t;
+    }
+  }
+  return v;
+}
+
+async function onPickSample(pos) {
+  const image = await ensureGradeSource();
+  if (!image || !pos) return;
+  const sx = Math.min(image.naturalWidth - 1, Math.max(0, Math.floor(pos.nx * image.naturalWidth)));
+  const sy = Math.min(image.naturalHeight - 1, Math.max(0, Math.floor(pos.ny * image.naturalHeight)));
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(image, sx, sy, 1, 1, 0, 0, 1, 1);
+    [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+  } catch {
+    // 画布被污染（跨域图）时取不了样
+    toast.error("取样失败：图片跨域被限制");
+    return;
+  }
+  const ch = gradeChannel.value;
+  const channelVal =
+    ch === "r" ? r : ch === "g" ? g : ch === "b" ? b : Math.round((r * 77 + g * 150 + b * 29) / 256);
+  gradePickReadout.value =
+    `已拾取 R${r} G${g} B${b} · ` +
+    (ch === "rgb" ? `亮度 ${Math.round(channelVal / 2.55)}` : `${ch.toUpperCase()} ${channelVal}`);
+  const v = channelVal / 255;
+  const list = clonePoints(gradeCurves.value[ch]);
+  // 2% 内已有控制点就不重复加
+  if (list.some((p) => Math.abs(p.x - v) < 0.02)) return;
+  let insertAt = list.length;
+  for (let i = 0; i < list.length; i += 1) {
+    if (list[i].x > v) {
+      insertAt = i;
+      break;
+    }
+  }
+  list.splice(insertAt, 0, { x: v, y: curveValueAt(list, v) });
+  gradeCurves.value = { ...gradeCurves.value, [ch]: list };
+}
+
+// ------------------------------------------------------------ 调色快捷键
+// 面板开着才生效：撤销/重做（Ctrl/Cmd+Z、Shift+Z、Ctrl+Y）、Esc 关面板、
+// 按住 \ 看原图。方向键微调在 CurveEditor 内部处理
+function onGradeKeyDown(event) {
+  if (!grading.value || editing.value) return;
+  const mod = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (mod && key === "z") {
+    event.preventDefault();
+    if (event.shiftKey) gradeRedo();
+    else gradeUndo();
+    return;
+  }
+  if (mod && key === "y") {
+    event.preventDefault();
+    gradeRedo();
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    resetGrade();
+    return;
+  }
+  if (event.key === "\\" && !event.repeat) {
+    event.preventDefault();
+    gradeCompareHold.value = true;
+  }
+}
+
+function onGradeKeyUp(event) {
+  if (event.key === "\\") gradeCompareHold.value = false;
+}
+
+watch(grading, (on) => {
+  if (on) {
+    window.addEventListener("keydown", onGradeKeyDown, true);
+    window.addEventListener("keyup", onGradeKeyUp, true);
+  } else {
+    window.removeEventListener("keydown", onGradeKeyDown, true);
+    window.removeEventListener("keyup", onGradeKeyUp, true);
+    gradeCompareHold.value = false;
+  }
+});
 
 // 裁切 / 扩图：新图直接覆盖当前素材
 async function onReplace(blob, filename) {
@@ -1317,6 +1927,90 @@ async function onMerge(blob, filename) {
   box-shadow: 0 24px 60px var(--c-shadow);
 }
 
+/* 批量应用调色的勾选弹窗：fixed 贴弹窗右下角（inline style 定位），
+   玻璃质感和工具条一致；z 1002 压过调色浮窗（1001）保证能点 */
+.grade-batch {
+  width: 260px;
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--c-surface-3) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.grade-batch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.grade-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.grade-batch-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--c-muted);
+  cursor: pointer;
+}
+
+.grade-batch-item input {
+  accent-color: var(--accent-yellow, #ffd60a);
+}
+
+.grade-batch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grade-batch-empty {
+  font-size: 12px;
+  color: var(--c-muted);
+}
+
+.grade-batch-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.grade-batch-cancel,
+.grade-batch-ok {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: 6px;
+  background: var(--c-surface);
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.grade-batch-ok {
+  border-color: var(--accent-yellow, #ffd60a);
+  color: var(--accent-yellow, #ffd60a);
+}
+
+.grade-batch-ok:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .asset-close {
   position: absolute;
   top: 8px;
@@ -1366,6 +2060,8 @@ async function onMerge(blob, filename) {
   height: 100%;
   min-height: 0;
 }
+
+
 
 .edit-top {
   position: absolute;
