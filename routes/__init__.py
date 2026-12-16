@@ -47,6 +47,9 @@ from .timeline import (
 from .translate import (
     get_translate_config, save_translate_config, translate_text,
 )
+from .update import (
+    check_update, apply_update,
+)
 
 
 def register(app):
@@ -136,5 +139,7 @@ def register(app):
             web.post(
                 f"{API_PREFIX}/timeline/export/{{job_id}}/cancel", timeline_export_cancel
             ),
+            web.get(f"{API_PREFIX}/update/check", check_update),
+            web.post(f"{API_PREFIX}/update/apply", apply_update),
         ]
     )

@@ -4,37 +4,84 @@
        以后加新功能：往 features 里加一项，再在右列补一个对应的 v-if 区块即可 -->
   <FloatingWindow v-if="visible" title="功能设置" width="92vw" height="86vh" @close="close">
     <div class="fs">
-      <!-- 左：功能区 -->
-      <div class="fs-side">
-        <div class="fs-side-head">功能</div>
-        <button
-          v-for="f in features"
-          :key="f.key"
-          class="fs-feature"
-          :class="{ 'is-active': active === f.key }"
-          type="button"
-          @click="active = f.key"
-        >
-          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-            <path
-              d="M4.5 4.5h8M8.5 4.5v2M6 6.8c0 3.6-1.8 6-4 7.4M5 9.6c1.1 2.3 3 4.2 5.3 5.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              d="M12.6 20.5l4.2-9.5 4.2 9.5M14.1 17.2h5.4"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-          <span>{{ f.label }}</span>
-        </button>
+      <!-- 左列：功能列表 + 版本更新，两块分开 -->
+      <div class="fs-side-wrap">
+        <!-- 上：功能区 -->
+        <div class="fs-side">
+          <div class="fs-side-head">功能</div>
+          <button
+            v-for="f in features"
+            :key="f.key"
+            class="fs-feature"
+            :class="{ 'is-active': active === f.key }"
+            type="button"
+            @click="active = f.key"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+              <path
+                d="M4.5 4.5h8M8.5 4.5v2M6 6.8c0 3.6-1.8 6-4 7.4M5 9.6c1.1 2.3 3 4.2 5.3 5.2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M12.6 20.5l4.2-9.5 4.2 9.5M14.1 17.2h5.4"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>{{ f.label }}</span>
+          </button>
+        </div>
+
+        <!-- 下：版本与更新（独立区块） -->
+        <div class="fs-update-block">
+          <div class="fs-update-head">
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="12" cy="12" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            </svg>
+            <span>版本与更新</span>
+          </div>
+          <div class="fs-update-rows">
+            <div class="fs-update-row">
+              <span class="fs-update-label">当前</span>
+              <span class="fs-update-value">v{{ updateInfo.current || "..." }}</span>
+            </div>
+            <div class="fs-update-row">
+              <span class="fs-update-label">线上</span>
+              <span class="fs-update-value" :class="{ 'is-update': updateInfo.hasUpdate }">
+                {{ updateInfo.latest ? "v" + updateInfo.latest : "..." }}
+                <span v-if="updateInfo.hasUpdate" class="fs-badge">新</span>
+              </span>
+            </div>
+          </div>
+          <div class="fs-update-status">{{ updateStatusText }}</div>
+          <p v-if="updateInfo.error" class="fs-update-error">{{ updateInfo.error }}</p>
+          <div class="fs-update-btns">
+            <button class="fs-update-btn" type="button" :disabled="checking" @click="doCheckUpdate">
+              {{ checking ? "检查中" : "检查更新" }}
+            </button>
+            <button
+              v-if="updateInfo.hasUpdate"
+              class="fs-update-btn fs-update-btn-primary"
+              type="button"
+              :disabled="updating"
+              @click="doApplyUpdate"
+            >
+              {{ updating ? "更新中" : "更新" }}
+            </button>
+          </div>
+          <div v-if="updateInfo.manual" class="fs-update-manual">
+            <input class="fs-update-url" type="text" :value="updateInfo.repoUrl" readonly @focus="$event.target.select()" />
+            <button class="fs-update-btn fs-update-btn-sm" type="button" @click="copyRepoUrl">复制地址</button>
+          </div>
+        </div>
       </div>
 
       <!-- 右：明细区 -->
@@ -104,6 +151,7 @@ import FloatingWindow from "../../../ui/FloatingWindow.vue";
 import { closeDialog, isDialogOpen } from "../../../shared/dialogState.js";
 import { toast } from "../../../shared/useToast.js";
 import { translateState, saveTranslateConfig, setTranslateEnabled } from "../../../shared/translate.js";
+import { request } from "../../../shared/api/client.js";
 
 const key = "settings";
 const visible = computed(() => isDialogOpen(key));
@@ -129,7 +177,79 @@ watch(visible, (open) => {
   active.value = "translate";
   appId.value = translateState.appid;
   secret.value = "";
+  // 打开时自动检查一次更新
+  if (updateInfo.value.current) doCheckUpdate();
 });
+
+// 版本与更新状态
+const updateInfo = ref({
+  current: "",
+  latest: "",
+  hasUpdate: false,
+  changelog: "",
+  url: "",
+  isGitRepo: false,
+  repoUrl: "",
+  error: "",
+});
+const checking = ref(false);
+const updating = ref(false);
+const updateStatusText = computed(() => {
+  if (checking.value) return "正在检查...";
+  if (updating.value) return "正在更新...";
+  if (updateInfo.value.error) return "检查失败";
+  if (!updateInfo.value.current) return "未检查";
+  if (updateInfo.value.hasUpdate) return "发现新版本";
+  return "已是最新";
+});
+
+async function doCheckUpdate() {
+  checking.value = true;
+  updateInfo.value.error = "";
+  updateInfo.value.manual = false;
+  try {
+    const data = await request("/update/check");
+    updateInfo.value = { ...updateInfo.value, ...data };
+  } catch (e) {
+    updateInfo.value.error = (e && e.message) || "检查失败";
+  } finally {
+    checking.value = false;
+  }
+}
+
+async function doApplyUpdate() {
+  updating.value = true;
+  updateInfo.value.error = "";
+  updateInfo.value.manual = false;
+  try {
+    const data = await request("/update/apply", { method: "POST" });
+    if (data.success) {
+      toast(data.message || "更新成功");
+      if (data.needRestart) {
+        toast("请重启 ComfyUI 以生效");
+      }
+      // 更新后重新检查版本
+      await doCheckUpdate();
+    } else {
+      updateInfo.value.error = data.error || "更新失败";
+      updateInfo.value.manual = data.manual || false;
+      updateInfo.value.repoUrl = data.repoUrl || updateInfo.value.repoUrl;
+    }
+  } catch (e) {
+    updateInfo.value.error = (e && e.message) || "更新失败";
+    updateInfo.value.manual = true;
+  } finally {
+    updating.value = false;
+  }
+}
+
+function copyRepoUrl() {
+  navigator.clipboard.writeText(updateInfo.value.repoUrl).then(() => {
+    toast("项目地址已复制");
+  }).catch(() => {
+    toast("复制失败，请手动复制");
+  });
+}
 
 function close() {
   closeDialog(key);
@@ -159,9 +279,18 @@ async function save() {
   height: 100%;
 }
 
-/* 左列功能区：和模型配置 / 工作流配置的左栏同宽同底色（268px），弹窗之间左右不跳 */
-.fs-side {
+/* 左列外壳：功能列表 + 版本更新两块垂直排列，中间留缝 */
+.fs-side-wrap {
   flex: 0 0 268px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* 上：功能区卡片 */
+.fs-side {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -170,6 +299,149 @@ async function save() {
   border-radius: 12px;
   background: var(--c-input-bg);
   overflow-y: auto;
+  min-height: 0;
+}
+
+/* 下：版本与更新独立卡片 */
+.fs-update-block {
+  flex: 0 0 auto;
+  padding: 10px;
+  border: 1px solid var(--c-line);
+  border-radius: 12px;
+  background: var(--c-input-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fs-update-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.fs-update-head svg {
+  color: var(--c-muted);
+}
+
+.fs-update-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fs-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.fs-update-label {
+  color: var(--c-muted);
+}
+
+.fs-update-value {
+  color: var(--c-text);
+  font-family: monospace;
+}
+
+.fs-update-value.is-update {
+  color: var(--accent-yellow);
+  font-weight: 600;
+}
+
+.fs-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--accent-yellow);
+  color: var(--c-on-accent);
+  font-size: 9px;
+  font-weight: 600;
+  font-family: inherit;
+}
+
+.fs-update-status {
+  font-size: 10px;
+  color: var(--c-muted);
+}
+
+.fs-update-error {
+  margin: 0;
+  font-size: 10px;
+  color: #ff6b6b;
+  line-height: 1.4;
+}
+
+.fs-update-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.fs-update-btn {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: 6px;
+  background: var(--c-input-bg);
+  color: var(--c-text);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.fs-update-btn:hover {
+  background: var(--c-hover);
+}
+
+.fs-update-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fs-update-btn-primary {
+  background: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+  color: var(--c-on-accent);
+  font-weight: 600;
+}
+
+.fs-update-btn-primary:hover {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 18%, transparent);
+}
+
+.fs-update-btn-sm {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  font-size: 10px;
+}
+
+.fs-update-manual {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.fs-update-url {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--c-line);
+  border-radius: 5px;
+  background: var(--c-input-bg);
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 10px;
+  outline: none;
 }
 
 .fs-side-head {

@@ -1,5 +1,13 @@
 # 更新日志
 
+## 2026-12-16（0.9.19）
+
+### 新增
+
+- **功能设置面板「版本与更新」**：左侧功能区新增「版本与更新」入口，显示当前版本与线上版本对比；点「检查更新」自动拉取 GitHub 最新 release/tag/commit 版本号；发现新版本时点「立即更新」执行 git pull，更新成功提示重启 ComfyUI
+- **更新失败 fallback**：git pull 失败（非 git 仓库、本地有未提交修改、网络超时等）时显示错误原因和项目地址，一键复制地址供手动更新
+- **后端更新接口**：`routes/update.py` 提供 `/update/check`（版本检查）和 `/update/apply`（git pull 更新）两个接口；版本来源优先级：GitHub Release → Tag → 最新 commit message 解析
+
 ## 2026-12-16（0.9.18）
 
 ### 新增
