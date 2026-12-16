@@ -29,7 +29,8 @@ html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"
 /* 右上角常驻胶囊（快捷键 / 提示词 / 资产库 / 日志 / 菜单 + 显存内存），
    底也是 6% 白令牌，画布上的节点文字会直接穿过来 */
 html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .lib-tab,
-html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .mem-pill {
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .mem-pill,
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .cm-fab {
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
