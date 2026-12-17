@@ -10,6 +10,11 @@ const LABEL = "Infinite-Canvas";
 // ComfyUI 设置面板里的入口开关（默认显示）
 const SETTING_ID = "InfiniteCanvas.ShowEntry";
 const SETTING_LABEL = "Show Infinite-Canvas Entry";
+// 开机自动进画布开关（默认关闭）
+const AUTO_ENTER_SETTING_ID = "InfiniteCanvas.AutoEnter";
+const AUTO_ENTER_SETTING_LABEL = "Open Infinite-Canvas on Startup";
+// 本标签页内手动退出过画布的标记：有它就不再自动进
+const AUTO_EXIT_KEY = "infinite-canvas-auto-exited";
 // 入口位置记忆（拖拽后可移动）
 const POS_KEY = "infinite-canvas-fab-pos";
 const POS_API = "/infinite_canvas/api/fab-position";
@@ -115,6 +120,8 @@ function openModal() {
 function closeModal() {
   const overlay = document.getElementById(MODAL_ID);
   if (!overlay) return;
+  // 用户主动退出画布时记下来：本标签页内刷新也不再自动进画布
+  setAutoExitFlag();
   overlay.classList.remove("ic-open");
   const frame = overlay.querySelector(".ic-frame");
   if (frame) frame.src = "about:blank";
@@ -170,33 +177,49 @@ async function resolvePageUrl() {
 
 // ---- 入口开关 ----
 
-// 新版前端走 extensionManager，旧版走 app.ui.settings，都取不到时按默认显示
-function entryEnabled() {
+// 新版前端走 extensionManager，旧版走 app.ui.settings；都取不到时返回 fallback
+function readSetting(id, fallback) {
   try {
-    const value = app.extensionManager?.setting?.get?.(SETTING_ID);
+    const value = app.extensionManager?.setting?.get?.(id);
     if (typeof value === "boolean") return value;
   } catch {
     // 新版接口不可用，继续尝试旧接口
   }
   try {
-    const value = app.ui?.settings?.getSettingValue?.(SETTING_ID, true);
+    const value = app.ui?.settings?.getSettingValue?.(id, fallback);
     if (typeof value === "boolean") return value;
   } catch {
-    // 旧接口也不可用时按默认显示
+    // 旧接口也不可用时按默认值
   }
-  return true;
+  return fallback;
+}
+
+function entryEnabled() {
+  return readSetting(SETTING_ID, true);
+}
+
+// 开机自动进画布，默认关闭
+function autoEnterEnabled() {
+  return readSetting(AUTO_ENTER_SETTING_ID, false);
+}
+
+// 悬浮按钮可见性：入口开关打开、或自动进画布打开（夺舍时总得留个手动入口）
+function fabVisible() {
+  return entryEnabled() || autoEnterEnabled();
 }
 
 function registerSetting() {
+  // 面板按 id 第二段字母序排分组，AutoEnter 会排在 ShowEntry 前面，
+  // 这是 ComfyUI 自己的排序规则，不跟它较劲了
   try {
     app.ui?.settings?.addSetting?.({
       id: SETTING_ID,
       name: SETTING_LABEL,
       type: "boolean",
       defaultValue: true,
-      tooltip: "关闭后隐藏页面右侧的画布入口，可在此（设置 → 其他）重新打开",
+      tooltip: "关闭后隐藏页面右侧的画布入口，可在此（设置 → 其他）重新打开；「启动时自动进入画布」开启期间入口始终显示",
       onChange(value) {
-        if (value) mountButton();
+        if (value || autoEnterEnabled()) mountButton();
         else unmountButton();
       },
     });
@@ -204,6 +227,64 @@ function registerSetting() {
     // 注册失败不影响入口本身，只是设置面板里没有这个开关
     console.warn(LOG, "注册设置项失败", err);
   }
+  try {
+    app.ui?.settings?.addSetting?.({
+      id: AUTO_ENTER_SETTING_ID,
+      name: AUTO_ENTER_SETTING_LABEL,
+      type: "boolean",
+      defaultValue: false,
+      tooltip:
+        "打开后每次启动 ComfyUI 自动进入无限画布；手动退出后本标签页内不再自动进入，新开标签页仍会进入",
+      onChange(value) {
+        if (value) {
+          // 不立即弹窗，只清掉本标签页的退出标记、保证手动入口在，
+          // 下次启动 ComfyUI 时自动进入生效
+          clearAutoExitFlag();
+          mountButton();
+        }
+      },
+    });
+  } catch (err) {
+    console.warn(LOG, "注册自动进入设置项失败", err);
+  }
+}
+
+// ---- 自动进入 ----
+
+function hasAutoExitFlag() {
+  try {
+    return sessionStorage.getItem(AUTO_EXIT_KEY) === "1";
+  } catch {
+    // 浏览器禁用存储时按「没退出过」处理
+    return false;
+  }
+}
+
+function setAutoExitFlag() {
+  try {
+    sessionStorage.setItem(AUTO_EXIT_KEY, "1");
+  } catch {
+    // 忽略
+  }
+}
+
+function clearAutoExitFlag() {
+  try {
+    sessionStorage.removeItem(AUTO_EXIT_KEY);
+  } catch {
+    // 忽略
+  }
+}
+
+// 页面加载时：开关打开且本标签页没手动退出过 → 自动进画布
+function maybeAutoEnter() {
+  if (!autoEnterEnabled()) return;
+  if (hasAutoExitFlag()) {
+    console.log(LOG, "本标签页已手动退出过，跳过自动进入");
+    return;
+  }
+  console.log(LOG, "自动进入画布");
+  openModal();
 }
 
 // ---- 悬浮入口 ----
@@ -410,7 +491,9 @@ app.registerExtension({
 
     injectStyles();
     registerSetting();
-    if (entryEnabled()) mountButton();
+    if (fabVisible()) mountButton();
+    // 开机自动进画布（开关默认关；本标签页手动退出过则跳过）
+    maybeAutoEnter();
     document.addEventListener("keydown", onKeyDown);
 
     // 窗口尺寸变化后把按钮拉回可视范围内（保留用户保存的位置，仅本次夹紧）
@@ -418,9 +501,9 @@ app.registerExtension({
       if (buttonEl?.isConnected) applyPosition(currentPosition());
     });
 
-    // 低频看门狗：前端重渲染把按钮移除时才补回；开关关闭时不再挂载
+    // 低频看门狗：前端重渲染把按钮移除时才补回；两个开关都关时不再挂载
     setInterval(() => {
-      if (!entryEnabled()) {
+      if (!fabVisible()) {
         if (buttonEl?.isConnected) unmountButton();
         return;
       }
