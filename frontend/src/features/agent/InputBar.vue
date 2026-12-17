@@ -492,7 +492,7 @@ const dragging = ref(false);
 const fileEl = ref(null);
 const plusOpen = ref(false);
 const MAX_FILES = 6;
-const MAX_IMAGE = 8 * 1024 * 1024; // 单张图 8MB
+const MAX_IMAGE = 50 * 1024 * 1024; // 单张图 50MB
 const MAX_MEDIA = 64 * 1024 * 1024; // 单个视频 / 音频 64MB
 // 粘贴多长的文本才折成卡片：18 行以上、或 2000 字以上。
 // 阈值太低会把「两句话分行写」也收走，太高又拦不住整段日志
@@ -700,12 +700,20 @@ function readDataUrl(file) {
 
 function addFiles(fileList) {
   if (!fileList) return;
+  let skippedTooLarge = 0;
+  let skippedUnknownType = 0;
   for (const file of Array.from(fileList)) {
     if (pendingFiles.value.length >= MAX_FILES) break;
     const kind = kindOf(file);
-    if (!kind) continue;
+    if (!kind) {
+      skippedUnknownType += 1;
+      continue;
+    }
     if (kind === "image") {
-      if (file.size > MAX_IMAGE) continue;
+      if (file.size > MAX_IMAGE) {
+        skippedTooLarge += 1;
+        continue;
+      }
       // 图要同时喂给两个地方：data URL 给模型看，落盘后的文件名给工作流。
       // 只留 data URL 的话，模型认得图却叫不出文件名，工具层就断了
       const att = reactive({
@@ -730,10 +738,19 @@ function addFiles(fileList) {
       continue;
     }
     // 视频 / 音频：先落进 input 目录，成功之后再算「可发送」
-    if (file.size > MAX_MEDIA) continue;
+    if (file.size > MAX_MEDIA) {
+      skippedTooLarge += 1;
+      continue;
+    }
     const att = reactive({ id: nextAttId(), kind, name: file.name, url: "", pending: true, ref: null, error: "" });
     pendingFiles.value.push(att);
     uploadAttachment(file, att);
+  }
+  if (skippedTooLarge || skippedUnknownType) {
+    const parts = [];
+    if (skippedTooLarge) parts.push(`${skippedTooLarge} 个文件过大`);
+    if (skippedUnknownType) parts.push(`${skippedUnknownType} 个类型不支持`);
+    toast.error(`已跳过 ${parts.join("、")}。图片上限 50MB，视频/音频上限 64MB`);
   }
   // 加完素材直接把光标交回输入框，接着打字就行
   draftEl.value?.focus();
