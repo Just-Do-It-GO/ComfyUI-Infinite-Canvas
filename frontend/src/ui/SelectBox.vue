@@ -179,17 +179,38 @@ function updatePosition() {
   }
   const minWidth = Math.max(120, Math.round(rect.width));
   const maxWidth = Math.max(minWidth, Math.min(440, window.innerWidth - margin * 2));
-  // 高度按内容实际需要的空间给（上限 320），不是一上来就撑满可用空间：
-  // max-height 有过渡动画，过滤后列表变短时弹层高度跟着平滑收缩，
-  // 而不是硬生生跳一下。下限 140 保证检索框 + 几行选项始终放得下
-  const wantedHeight = contentHeight ? Math.min(320, contentHeight) : 200;
-  const availableHeight = Math.max(140, placeAbove ? spaceAbove : spaceBelow);
+  // 高度按内容实际需要的空间给（上限 320），不是一上来就撑满可用空间。
+  // 收缩动画的前提是「过滤后的 DOM 已经渲染」——Vue 在同一个 nextTick 里
+  // 先 patch 列表再跑我们的回调，所以这里量到的就是新列表；
+  // 行高从真实 DOM 量（.selbox-opt 的实际 offsetHeight），别硬编码
+  const optEl = popEl.value?.querySelector(".selbox-opt");
+  const optRowHeight = optEl ? optEl.offsetHeight : 30;
+  const optCount = visibleItems.value.length;
+  const optHeight = optCount * optRowHeight;
+  const filterHeight = props.filterable
+    ? Math.ceil(popEl.value?.querySelector(".selbox-filter")?.offsetHeight || 0)
+    : 0;
+  // 有过滤时弹层是 overflow: hidden（见样式），内容高度必须完全精确，
+  // 差一个像素都不给滚。检索框上下 padding 6/4 + 边框 1 = 11，
+  // 选项区首尾各 4px 边距；没有过滤时弹层 overflow-y: auto，+2 兜底即可
+  const listPadding = props.filterable ? 15 : 2;
+  const wantedHeight = Math.min(320, optHeight + filterHeight + listPadding);
+  // 可用空间下限放宽到 wantedHeight：内容装得下时绝不压缩，
+  // 只有内容超高（超过 320 上限或视口实在放不下）才让 overflow 滚动。
+  // 之前 Math.max(140, ...) 会在小视口里把本来就装得下的列表压出滚动条
+  const availableHeight = Math.max(wantedHeight, placeAbove ? spaceAbove : spaceBelow);
   const style = {
     left: `${Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - minWidth))}px`,
     minWidth: `${minWidth}px`,
     maxWidth: `${maxWidth}px`,
-    maxHeight: `${Math.min(wantedHeight, availableHeight)}px`,
   };
+  // 高度直接写 height 而不是 max-height：过渡期间 max-height 一旦大于内容
+  // 实际高度，浏览器就按内容渲染，max-height 的过渡值根本看不出来，
+  // 列表从 10 条变 2 条时内容立刻塌缩、容器再慢慢收——两段动作，
+  // 用户看到的就是「先跳小再缩」。写死 height 后容器和过渡完全同步。
+  // 带过滤时高度已按内容精确算足（overflow: hidden 不需要滚动），
+  // 无过滤时内容超高才靠 overflow-y: auto 滚动
+  style.height = `${Math.min(wantedHeight, availableHeight)}px`;
   // 上翻时用 bottom 定位，不需要先量出弹层高度
   if (placeAbove) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`;
   else style.top = `${Math.round(rect.bottom + 4)}px`;
@@ -484,8 +505,10 @@ onBeforeUnmount(() => {
   color: var(--c-text);
   font-size: 12px;
   /* 弹层高度随过滤结果变化时平滑过渡，不再硬生生跳变。
-     max-height 和 top/bottom 都参与，选项数量变化只改 max-height */
-  transition: max-height 0.18s ease, opacity 0.15s ease;
+     过渡的是 height（updatePosition 里写死的目标高度），
+     不是 max-height——内容塌缩和容器收高必须同一帧起步，
+     否则用户看到的就是「先跳小、再缩一遍」两段动作 */
+  transition: height 0.18s ease, opacity 0.15s ease;
 }
 
 /* 检索过滤时选项的进出场：新出现的选项淡入 + 轻微上移，
@@ -573,6 +596,13 @@ onBeforeUnmount(() => {
 
 .selbox-pop.has-filter > .selbox-opt:last-of-type {
   margin-bottom: 4px;
+}
+
+/* 带过滤时弹层不自己滚：高度由 updatePosition 按「检索框 + 选项数 × 行高 + 边距」
+   精确算足，天然不溢出。overflow-y: auto 配合固定 height，内容只要差几个像素
+   （首尾 4px 边距、sticky 边框）就冒出一条没意义的滚动条——3 个选项也能滚就是它 */
+.selbox-pop.has-filter {
+  overflow-y: hidden;
 }
 
 .selbox-empty {
