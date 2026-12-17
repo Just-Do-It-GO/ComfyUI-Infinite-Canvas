@@ -95,12 +95,11 @@ html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"
 }
 
 /* agent 面板里的小气泡（对话切换 / 模型切换 / 技能列表 / + 菜单 / 用量 /
-   过程 / 右侧轮次圆点的悬停原话气泡）
-   以及全站二次确认气泡（ConfirmHost 的 .cf-box：清空 / 删除类确认、prompt
-   输入统一走这一套，见 shared/confirm.js）：
+   过程 / 右侧轮次圆点的悬停原话气泡）：
    背景同样是半透明令牌，不糊的话底下正文会透过来搅得读不清。
-   只挂在 data-theme="glass" 下，其他主题表面是不透明的，一行都不碰 */
-html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .cf-box,
+   只挂在 data-theme="glass" 下，其他主题表面是不透明的，一行都不碰。
+   二次确认气泡（.cf-box）的磨砂不在这组里——它挂在 .cf-glass 上，
+   见下面单独一条 */
 html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-conv,
 html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-msw-pop,
 html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .ap-skill-menu,
@@ -119,6 +118,19 @@ html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+/* 全站二次确认气泡（ConfirmHost 的 .cf-box）的磨砂：
+   模糊必须挂在 .cf-glass 上而不是 .cf-box 上——.cf-box 的祖先 .cf-layer
+   做 opacity 入场动画，Chrome 在祖先透明度过渡期间会推迟后代
+   backdrop-filter 的生效，模糊挂气泡上就会出现「动画完才糊」的割裂。
+   .cf-glass 和气泡同位置同尺寸但不参与任何过渡，从第一帧起就是糊的。
+   气泡自己的半透明底（--c-surface-3）保留在 .cf-box 上，两层叠加 */
+html:is([data-theme="glass"], [data-theme="sunsetglass"], [data-theme="obsidian"], [data-theme="auroraglass"], [data-theme="iosglass"], [data-theme="iosglassdark"]) .cf-glass {
+  background: var(--c-panel);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 /* 圆钮的 hover 填充色选择器比上面的深色兜底低，会被盖掉，单独还原 */
@@ -241,8 +253,10 @@ html[data-theme="iosglass"] .agent-panel::before {
   -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 
-/* 二级气泡群 + 确认气泡：小一号边缘光，外影同胶囊档 */
-html[data-theme="iosglass"] .cf-box,
+/* 二级气泡群 + 确认气泡：小一号边缘光，外影同胶囊档。
+   确认气泡的磨砂挂在 .cf-glass 上（见上面玻璃家族的说明），这里只调
+   二级气泡群和 .cf-glass 的边缘光 */
+html[data-theme="iosglass"] .cf-glass,
 html[data-theme="iosglass"] .ap-conv,
 html[data-theme="iosglass"] .ap-msw-pop,
 html[data-theme="iosglass"] .ap-skill-menu,

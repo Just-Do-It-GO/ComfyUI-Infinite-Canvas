@@ -3,7 +3,14 @@
        全站所有「删除 / 清空 / 覆盖」都走这里，样式和按键行为只维护一份。
        没有遮罩变暗，气泡贴在用户刚点下去的地方，视线不用离开正在操作的东西 -->
   <Teleport to="body">
-    <Transition name="cf">
+    <!-- 磨砂层：不带任何过渡，出现即满 opacity。
+         Chrome 对「正在做 opacity 过渡」的元素会推迟它的 backdrop-filter
+         生效（录屏 + 对照实验证实：自身 opacity 动画期间背景完全不糊），
+         所以这层不能淡入，必须第一帧就是糊的。气泡内容层的缩放/淡入
+         照旧走 cf 过渡，磨砂垫在底下不受影响。
+         普通主题下这层完全透明无副作用 -->
+    <div v-if="confirmState.open" class="cf-glass" :style="glassStyle" aria-hidden="true"></div>
+    <Transition name="cf" @after-leave="pos.ready = false">
       <div v-if="confirmState.open" class="cf-layer" @pointerdown.self="cancelConfirm">
         <div
           ref="boxEl"
@@ -73,11 +80,22 @@ const boxEl = ref(null);
 
 // left / top 是算出来的最终位置；origin 让缩放动画从光标那一侧长出来
 const pos = reactive({ left: 0, top: 0, origin: "0 0", ready: false });
+// 气泡的实测尺寸：玻璃磨砂层 .cf-glass 要和它同宽同高，
+// 气泡内容（标题 / 正文 / 输入框）会变，用 ResizeObserver 跟着量
+const boxSize = reactive({ width: 0, height: 0 });
 
 const boxStyle = computed(() => ({
   left: `${pos.left}px`,
   top: `${pos.top}px`,
   transformOrigin: pos.origin,
+}));
+
+// 磨砂层用同一位置 + 实测尺寸（不带 transformOrigin，它不参与缩放动画）
+const glassStyle = computed(() => ({
+  left: `${pos.left}px`,
+  top: `${pos.top}px`,
+  width: `${boxSize.width}px`,
+  height: `${boxSize.height}px`,
 }));
 
 const hintText = computed(() => {
@@ -179,6 +197,23 @@ function onKeydown(event) {
   }
 }
 
+// 气泡尺寸变化（标题 / 正文 / 输入框撑出来的高度不同）时同步给磨砂层
+let sizeObserver = null;
+watch(boxEl, (el) => {
+  if (sizeObserver) {
+    sizeObserver.disconnect();
+    sizeObserver = null;
+  }
+  if (!el) return;
+  const sync = () => {
+    boxSize.width = el.offsetWidth;
+    boxSize.height = el.offsetHeight;
+  };
+  sync();
+  sizeObserver = new ResizeObserver(sync);
+  sizeObserver.observe(el);
+});
+
 onMounted(() => {
   window.addEventListener("keydown", onKeydown, true);
   window.addEventListener("resize", onResize);
@@ -186,6 +221,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown, true);
   window.removeEventListener("resize", onResize);
+  if (sizeObserver) sizeObserver.disconnect();
 });
 </script>
 
@@ -195,6 +231,21 @@ onBeforeUnmount(() => {
   position: fixed;
   inset: 0;
   /* 在画布（≤15）、通用弹窗（18/20）之上，轻提示（3000）之下 */
+  z-index: 40;
+}
+
+/* 玻璃主题的磨砂载体：独立一层，不参与气泡的缩放/位移动画，
+   也不能有任何 opacity 过渡——Chrome 对正在做 opacity 过渡的元素会
+   推迟它的 backdrop-filter 生效（对照实验证实），所以这层出现即满 opacity。
+   z-index 必须和 .cf-layer 一致（40）：layer 的 z-index 创建了堆叠上下文，
+   glass 若用 auto 会被压在下层，磨砂永远显示不出来。DOM 顺序 glass 在前，
+   同层级下先绘制 glass、后绘制 layer，气泡正好盖在磨砂上。
+   普通主题下这层完全透明无副作用。
+   pointer-events: none 让点击穿透到下面的 .cf-layer */
+.cf-glass {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 10px;
   z-index: 40;
 }
 
@@ -223,6 +274,10 @@ onBeforeUnmount(() => {
   font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
+  /* 长文件名（删除确认里常见）在任意字符处折行，
+     不撑破气泡也不出横向滚动条 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .cf-text {
@@ -231,6 +286,8 @@ onBeforeUnmount(() => {
   font-size: 11px;
   line-height: 1.5;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .cf-check {
