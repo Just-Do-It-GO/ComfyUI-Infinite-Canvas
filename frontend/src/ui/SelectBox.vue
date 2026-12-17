@@ -34,14 +34,29 @@
         v-if="open"
         ref="popEl"
         class="selbox-pop"
+        :class="{ 'has-filter': filterable }"
         role="listbox"
         :style="popStyle"
         @mousedown.prevent
         @click.stop
       >
+        <!-- 检索框：选项多的下拉（模型 / LoRA 列表）靠它过滤。
+             filterable 才渲染，普通下拉行为完全不变。
+             sticky 定位让它始终贴在弹层顶部，选项区滚多远它都不动 -->
+        <div v-if="filterable" class="selbox-filter">
+          <input
+            ref="filterEl"
+            v-model="query"
+            class="selbox-filter-input"
+            type="text"
+            placeholder="输入以筛选…"
+            spellcheck="false"
+            @keydown.stop="onFilterKeydown"
+          />
+        </div>
         <button
-          v-for="(item, index) in items"
-          :key="`${index}-${item.value}`"
+          v-for="(item, index) in visibleItems"
+          :key="item.value"
           class="selbox-opt"
           type="button"
           role="option"
@@ -70,19 +85,23 @@
           </svg>
           <span class="selbox-opt-label">{{ item.label }}</span>
         </button>
+        <p v-if="filterable && !visibleItems.length" class="selbox-empty">没有匹配项</p>
       </div>
     </Teleport>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: "" },
   // 字符串数组，或 { value, label, disabled } 对象数组
   options: { type: Array, default: () => [] },
   disabled: { type: Boolean, default: false },
+  // 弹层顶部带检索框，按 label 子串过滤（不区分大小写）。
+  // 选项多的下拉（模型 / LoRA / 工作流列表）建议开启
+  filterable: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(["update:modelValue", "change"]);
@@ -90,9 +109,12 @@ const emit = defineEmits(["update:modelValue", "change"]);
 // 外壳（带调用方类名的那个 div）：定位和「点外面关掉」都以它为准
 const rootEl = ref(null);
 const popEl = ref(null);
+const filterEl = ref(null);
 const open = ref(false);
 const activeIndex = ref(-1);
 const popStyle = ref({});
+// 检索关键字：只在 filterable 且有检索框时生效
+const query = ref("");
 
 const items = computed(() =>
   props.options.map((option) => {
@@ -106,6 +128,13 @@ const items = computed(() =>
     return { value: option, label: String(option), disabled: false };
   })
 );
+
+// 过滤后的选项列表：空关键字不过滤；activeIndex 始终索引这个列表
+const visibleItems = computed(() => {
+  const keyword = query.value.trim().toLowerCase();
+  if (!props.filterable || !keyword) return items.value;
+  return items.value.filter((item) => item.label.toLowerCase().includes(keyword));
+});
 
 const current = computed(() => items.value.find((item) => isSelected(item)));
 const currentLabel = computed(() => (current.value ? current.value.label : ""));
@@ -121,6 +150,11 @@ function isSelected(item) {
 }
 
 /* ---------------------------------------------------------------- 定位 */
+// 弹层打开期间锁定的朝向：null = 还没定，"above" / "below" = 打开时定的。
+// 定了就不再随内容高度变——否则用户一输入过滤，列表变短、下方空间“够”了，
+// 弹层会突然跳到触发器下面去，视线被弹走
+const lockedPlacement = ref(null);
+
 function updatePosition() {
   const el = rootEl.value;
   if (!el) return;
@@ -132,20 +166,29 @@ function updatePosition() {
   // 量不到时（首帧）先按 160px 估，nextTick 里会再纠正一次，不会闪
   const contentHeight = popEl.value ? popEl.value.scrollHeight + 10 : 0;
   let placeAbove;
-  if (contentHeight) {
+  if (lockedPlacement.value) {
+    // 打开时已定朝向：锁定，不随过滤后的列表高度重新计算
+    placeAbove = lockedPlacement.value === "above";
+  } else if (contentHeight) {
     if (contentHeight <= spaceBelow) placeAbove = false;
     else if (contentHeight <= spaceAbove) placeAbove = true;
     else placeAbove = spaceAbove > spaceBelow;
+    lockedPlacement.value = placeAbove ? "above" : "below";
   } else {
     placeAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
   }
   const minWidth = Math.max(120, Math.round(rect.width));
   const maxWidth = Math.max(minWidth, Math.min(440, window.innerWidth - margin * 2));
+  // 高度按内容实际需要的空间给（上限 320），不是一上来就撑满可用空间：
+  // max-height 有过渡动画，过滤后列表变短时弹层高度跟着平滑收缩，
+  // 而不是硬生生跳一下。下限 140 保证检索框 + 几行选项始终放得下
+  const wantedHeight = contentHeight ? Math.min(320, contentHeight) : 200;
+  const availableHeight = Math.max(140, placeAbove ? spaceAbove : spaceBelow);
   const style = {
     left: `${Math.max(margin, Math.min(Math.round(rect.left), window.innerWidth - margin - minWidth))}px`,
     minWidth: `${minWidth}px`,
     maxWidth: `${maxWidth}px`,
-    maxHeight: `${Math.max(140, Math.min(320, placeAbove ? spaceAbove : spaceBelow))}px`,
+    maxHeight: `${Math.min(wantedHeight, availableHeight)}px`,
   };
   // 上翻时用 bottom 定位，不需要先量出弹层高度
   if (placeAbove) style.bottom = `${Math.round(window.innerHeight - rect.top + 4)}px`;
@@ -159,12 +202,12 @@ function scrollActiveIntoView() {
 }
 
 function firstEnabled() {
-  return items.value.findIndex((item) => !item.disabled);
+  return visibleItems.value.findIndex((item) => !item.disabled);
 }
 
 function lastEnabled() {
-  for (let i = items.value.length - 1; i >= 0; i -= 1) {
-    if (!items.value[i].disabled) return i;
+  for (let i = visibleItems.value.length - 1; i >= 0; i -= 1) {
+    if (!visibleItems.value[i].disabled) return i;
   }
   return -1;
 }
@@ -177,16 +220,26 @@ function onDocPointerDown(event) {
 
 function openPop() {
   if (props.disabled || open.value || !items.value.length) return;
+  // 每次打开都清空检索词：上次筛到一半的状态不该带进来
+  query.value = "";
   open.value = true;
-  const selected = items.value.findIndex((item) => item.value === props.modelValue && !item.disabled);
+  const selected = visibleItems.value.findIndex(
+    (item) => String(item.value) === String(props.modelValue) && !item.disabled
+  );
   activeIndex.value = selected >= 0 ? selected : firstEnabled();
   updatePosition();
   document.addEventListener("pointerdown", onDocPointerDown, true);
   window.addEventListener("scroll", updatePosition, true);
   window.addEventListener("resize", updatePosition);
   // 焦点固定在触发器上：键盘事件都走这里，弹层里的选项不参与 Tab 序列。
-  // 显式 focus 是因为 Safari 点按钮不给焦点，不补这一下键盘就用不了
-  rootEl.value?.querySelector("button")?.focus();
+  // 显式 focus 是因为 Safari 点按钮不给焦点，不补这一下键盘就用不了。
+  // 有检索框时焦点给检索框：打字即筛选，回车 / 方向键由检索框转发给弹层。
+  // 检索框是 v-if 渲染的，open 置 true 后它要到 nextTick 才存在，焦点必须延后给
+  if (props.filterable) {
+    nextTick(() => filterEl.value?.focus());
+  } else {
+    rootEl.value?.querySelector("button")?.focus();
+  }
   nextTick(() => {
     updatePosition();
     scrollActiveIntoView();
@@ -196,6 +249,8 @@ function openPop() {
 function closePop(refocus = false) {
   if (!open.value) return;
   open.value = false;
+  // 关闭后解除朝向锁定：下次打开按当时的空间重新决定朝上还是朝下
+  lockedPlacement.value = null;
   document.removeEventListener("pointerdown", onDocPointerDown, true);
   window.removeEventListener("scroll", updatePosition, true);
   window.removeEventListener("resize", updatePosition);
@@ -217,7 +272,7 @@ function choose(item) {
 
 /* ---------------------------------------------------------------- 键盘 */
 function moveActive(step) {
-  const list = items.value;
+  const list = visibleItems.value;
   if (!list.length) return;
   let index = activeIndex.value;
   for (let i = 0; i < list.length; i += 1) {
@@ -228,6 +283,55 @@ function moveActive(step) {
     }
   }
   scrollActiveIntoView();
+}
+
+// 检索框里的键盘：上下选择、回车确认、Esc 关闭都照常工作，
+// 其余字符交给 v-model 走过滤。检索词变化时 activeIndex 归零重算
+watch(query, () => {
+  if (!open.value) return;
+  activeIndex.value = firstEnabled();
+  nextTick(() => {
+    updatePosition();
+    scrollActiveIntoView();
+  });
+});
+
+function onFilterKeydown(event) {
+  const { key } = event;
+  event.stopPropagation();
+  switch (key) {
+    case "ArrowDown":
+      event.preventDefault();
+      moveActive(1);
+      break;
+    case "ArrowUp":
+      event.preventDefault();
+      moveActive(-1);
+      break;
+    case "Home":
+      event.preventDefault();
+      activeIndex.value = firstEnabled();
+      scrollActiveIntoView();
+      break;
+    case "End":
+      event.preventDefault();
+      activeIndex.value = lastEnabled();
+      scrollActiveIntoView();
+      break;
+    case "Enter":
+      event.preventDefault();
+      choose(visibleItems.value[activeIndex.value]);
+      break;
+    case "Escape":
+      event.preventDefault();
+      closePop(false);
+      break;
+    case "Tab":
+      closePop();
+      break;
+    default:
+      break;
+  }
 }
 
 function onKeydown(event) {
@@ -271,7 +375,7 @@ function onKeydown(event) {
     case " ":
       event.preventDefault();
       event.stopPropagation();
-      choose(items.value[activeIndex.value]);
+      choose(visibleItems.value[activeIndex.value]);
       break;
     case "Escape":
       event.preventDefault();
@@ -379,6 +483,104 @@ onBeforeUnmount(() => {
   box-shadow: 0 14px 32px var(--c-shadow);
   color: var(--c-text);
   font-size: 12px;
+  /* 弹层高度随过滤结果变化时平滑过渡，不再硬生生跳变。
+     max-height 和 top/bottom 都参与，选项数量变化只改 max-height */
+  transition: max-height 0.18s ease, opacity 0.15s ease;
+}
+
+/* 检索过滤时选项的进出场：新出现的选项淡入 + 轻微上移，
+   避免列表长度突变带来的视觉跳变。key 用 item.value 保证
+   过滤后同一选项复用 DOM 节点，Vue 只做增量移动 */
+.selbox-opt {
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+@keyframes selbox-opt-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.selbox-pop.has-filter .selbox-opt {
+  animation: selbox-opt-in 0.15s ease backwards;
+}
+
+/*  stagger 动画延迟：按索引递增，最多 8 项，避免长列表尾部等太久 */
+.selbox-pop.has-filter .selbox-opt:nth-child(n + 9) {
+  animation-delay: 0.08s;
+}
+
+/* 带检索框时弹层内部纵向排：检索框 sticky 钉在顶部，
+   选项区随弹层一起滚（弹层本身 overflow-y: auto 负责滚动），
+   检索框跟着滚走就不对了，所以它必须 sticky */
+.selbox-pop.has-filter {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.selbox-filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 6px 6px 4px;
+  border-bottom: 1px solid var(--c-line);
+  /* sticky 元素滚动时底下透出选项文字。玻璃主题下 --c-panel 只有 0.55
+     透明度，blur 只能糊掉边缘、大字依然透过来。纯色底不用 color-mix
+     （混合后 alpha 会乘回去，还是半透），直接垫 --c-bg 实色再叠一层
+     78% 的 --c-panel 保留主题色调，合计接近不透明 */
+  background: linear-gradient(color-mix(in srgb, var(--c-panel) 78%, transparent), color-mix(in srgb, var(--c-panel) 78%, transparent)), var(--c-bg);
+  backdrop-filter: blur(12px) saturate(130%);
+  -webkit-backdrop-filter: blur(12px) saturate(130%);
+}
+
+.selbox-filter-input {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--c-line);
+  border-radius: 6px;
+  background: var(--c-input-bg);
+  color: var(--c-text);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.selbox-filter-input:focus {
+  border-color: var(--c-border-strong);
+}
+
+.selbox-filter-input::placeholder {
+  color: var(--c-muted);
+}
+
+/* 检索框下面的选项区：占满剩余高度、单独滚动。
+   用直接子选择器包住检索框之后的所有选项 + 空态提示 */
+.selbox-pop.has-filter > .selbox-opt,
+.selbox-pop.has-filter > .selbox-empty {
+  flex-shrink: 0;
+}
+
+.selbox-pop.has-filter > .selbox-opt:first-of-type {
+  margin-top: 4px;
+}
+
+.selbox-pop.has-filter > .selbox-opt:last-of-type {
+  margin-bottom: 4px;
+}
+
+.selbox-empty {
+  margin: 0;
+  padding: 10px 8px;
+  color: var(--c-muted);
+  font-size: 11px;
+  text-align: center;
 }
 
 .selbox-opt {

@@ -55,6 +55,7 @@
 
         <SelectBox
           class="lora-input lora-pick"
+          filterable
           :model-value="row.lora"
           :options="selectOptionsOf(row)"
           @change="patchRow(i, { lora: $event })"
