@@ -62,7 +62,7 @@ _AGENT_DEFAULT_PROVIDER = {
     # 输出上限（tokens），0 = 不传
     "max_tokens": 0,
     # 工具调用轮数上限（一次提问里模型最多连续调几轮工具）
-    "tool_rounds": 8,
+    "tool_rounds": 12,
     # 采样参数，None = 不传
     "temperature": None,
     "top_p": None,
@@ -173,7 +173,7 @@ def _clean_provider(raw, index=0):
         "context_tokens": _clamp_int(raw.get("context_tokens"), 4, 2048, 128),
         # 高级参数：填了才发，没填就是服务商默认
         "max_tokens": _clamp_int(raw.get("max_tokens"), 0, 200000, 0),
-        "tool_rounds": _clamp_int(raw.get("tool_rounds"), 1, 50, 8),
+        "tool_rounds": _clamp_int(raw.get("tool_rounds"), 1, 50, 12),
         "temperature": _clamp_float(raw.get("temperature"), 0.0, 2.0),
         "top_p": _clamp_float(raw.get("top_p"), 0.0, 1.0),
         "top_k": _clamp_int(raw.get("top_k"), 0, 100, 0),

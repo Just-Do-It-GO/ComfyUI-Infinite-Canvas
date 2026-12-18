@@ -7,7 +7,9 @@
 
 import json
 import os
+from collections import Counter
 
+from ...core import library as _library
 from ...core.agent import skills as _skills
 from ...core.agent import tools as _agent_tools
 from ...core.agent.prompt import CANVAS_PROMPT as _AGENT_CANVAS_PROMPT
@@ -152,10 +154,29 @@ def _canvas_context(canvas_id=None):
     nodes = data.get("nodes") or []
     if not nodes:
         return "当前快照里没有节点；若这和用户看到的画面不一致，请用 inspect 复查。"
+    # 名单摘要放最前：模型最常犯的错是凭上一轮记忆断言「画布上有 / 没有某节点」，
+    # 先给一份完整名单，再明确「名单外不存在」，把存在性判断钉死在快照上
+    titles = [str(node.get("title") or node.get("id") or "") for node in nodes]
+    shown = "、".join(f"「{title}」" for title in titles[:40])
+    more = f" 等 {len(titles)} 个" if len(titles) > 40 else ""
     lines = [
+        f"画布节点名单（共 {len(titles)} 个）：{shown}{more}。"
+        "不在这份名单里的节点名不存在：用户点名的节点不在名单里时，"
+        "如实说画布上没有它，不要断言它存在，也不要 add_node 建同名节点。"
+    ]
+    # 重名提醒：按名字找节点时工具只取第一个命中，模型不知道重名就会悄悄操作错节点
+    counts = Counter(titles)
+    dups = [title for title in dict.fromkeys(titles) if counts[title] > 1]
+    if dups:
+        lines.append(
+            "注意：画布上有重名节点："
+            + "、".join(f"「{title}」" for title in dups[:10])
+            + "。用户点名这些名字时，先问清楚指的是哪一个，不要随便挑一个操作。"
+        )
+    lines.append(
         "当前画布上的节点（每行开头引号里的才是节点名称，"
         "后面的「类型 / 工作流 / 产物 / 输入素材」只是说明，调用工具时不要带进 nodeTitle）："
-    ]
+    )
     for node in nodes[:60]:
         title = node.get("title") or node.get("id")
         workflow = node.get("workflow")
@@ -188,6 +209,18 @@ def _canvas_context(canvas_id=None):
             for e in edges[:30]
         ]
         lines.append(f"连线 {len(edges)} 条：" + "、".join(pairs))
+    # 最近产物：用户说「刚才那张」时模型常要额外一轮 inspect 才能拿到文件名，
+    # 这里直接带上最近几个，省一次往返。列目录失败就算了，不能因为它弄坏快照
+    try:
+        recent = [item["filename"] for item in _library._list_assets("output")[:5]]
+    except Exception:
+        recent = []
+    if recent:
+        lines.append(
+            "最近产物（output 目录，最新在前）：" + "、".join(recent) + "。"
+            "用户说「刚才那张 / 上一张」但没给文件名时，从这份名单里挑，"
+            "拿不准再用 inspect 确认，不要猜一个不存在的文件名。"
+        )
     return "\n".join(lines)
 
 

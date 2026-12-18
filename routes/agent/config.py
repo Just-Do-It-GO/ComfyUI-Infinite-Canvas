@@ -46,7 +46,7 @@ def _config_payload():
                 "context_tokens": int(provider.get("context_tokens", 128)),
                 # 高级参数：0 / null 表示不传，前端按「留空」显示
                 "max_tokens": int(provider.get("max_tokens") or 0),
-                "tool_rounds": int(provider.get("tool_rounds") or 8),
+                "tool_rounds": int(provider.get("tool_rounds") or 12),
                 "temperature": provider.get("temperature"),
                 "top_p": provider.get("top_p"),
                 "top_k": int(provider.get("top_k") or 0),

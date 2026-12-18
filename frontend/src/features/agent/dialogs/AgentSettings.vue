@@ -508,7 +508,7 @@ function addProvider() {
     context_tokens: 128,
     // 高级参数：0 / null = 不传（服务商默认）
     max_tokens: 0,
-    tool_rounds: 8,
+    tool_rounds: 12,
     temperature: null,
     top_p: null,
     top_k: 0,
@@ -660,7 +660,7 @@ async function save() {
         context_turns: Number(p.context_turns) || 10,
         context_tokens: Number(p.context_tokens) || 128,
         max_tokens: Number(p.max_tokens) || 0,
-        tool_rounds: Number(p.tool_rounds) || 8,
+        tool_rounds: Number(p.tool_rounds) || 12,
         // 留空要发 null，不能发 ""（后端会当成没填）
         temperature: p.temperature === "" ? null : p.temperature,
         top_p: p.top_p === "" ? null : p.top_p,

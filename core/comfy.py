@@ -92,7 +92,14 @@ async def _wait_outputs(session, origin, prompt_id, timeout=180, cancel=None, on
                             "status": "error",
                             "error": str((item[1] or {}).get("exception_message") or "执行失败"),
                         }
-                return {"status": "error", "error": "工作流执行失败"}
+                # 上游只给了 status=error、没有 execution_error 消息（中断 / 内部错误等）：
+                # 光说「执行失败」模型只会原样重试，把下一步动作直接写进报错
+                return {
+                    "status": "error",
+                    "error": "工作流执行失败（上游没给具体报错）：不要原样重试；"
+                    "先 inspect（targets 选 workflow）核对这次填的字段值，改参数再跑；"
+                    "仍失败就如实告诉用户去 ComfyUI 界面看这次任务的报错",
+                }
             if status.get("status_str") == "success" or status.get("completed") or entry.get("outputs"):
                 return {"status": "done", "outputs": entry.get("outputs") or {}}
         # 队列位置每 3 秒探一次：/queue 会返回整条队列，探太勤没意义

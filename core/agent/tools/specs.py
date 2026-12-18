@@ -5,8 +5,10 @@
 """
 
 
-# 工具循环上限：防止模型失控连续调用
-MAX_TOOL_ROUNDS = 8
+# 工具循环上限：防止模型失控连续调用。
+# 这里只是兜底：正常走每个连接配置里的 tool_rounds（routes/agent/config.py），
+# 两处默认值要一起改
+MAX_TOOL_ROUNDS = 12
 
 
 # ---------------------------------------------------------------- 工具 schema
@@ -66,7 +68,8 @@ TOOL_SPECS = [
                     },
                     "index": {
                         "type": "integer",
-                        "description": "assets：只看第 N 个（从 1 开始，按修改时间倒序），只能配单个目录用",
+                        "description": "assets：只看第 N 个（从 1 开始，按修改时间倒序），"
+                        "只能配单个目录用；input 和 output 都要看时别填它，用 query 定位",
                     },
                 },
                 "required": ["targets"],

@@ -151,25 +151,47 @@ def _public(skill):
     }
 
 
+# build_system 每次组装请求都会列一遍技能；listdir + 逐个读 SKILL.md 在技能多、
+# 文件大时不便宜。缓存的钥匙是每个 SKILL.md 的 (路径, mtime_ns, size)：
+# 改名（update_skill 重写 frontmatter）、装包、删包都会改动这些值，缓存自动失效，
+# 不需要在任何变更入口手动清缓存
+_LIST_CACHE = {"stamp": None, "items": []}
+
+
 def list_skills():
     """已装的技能，按名字排（名字一样再按 id，顺序必须稳定）"""
-    items = []
+    directory = _skills_dir()
     try:
-        names = sorted(os.listdir(_skills_dir()))
+        names = sorted(os.listdir(directory))
     except OSError:
         names = []
+    candidates = []
     for name in names:
         # .tmp- 是安装过程中的临时目录，不能当成技能露出来
         if name.startswith(".") or name.startswith("_"):
             continue
-        path = os.path.join(_skills_dir(), name)
+        path = os.path.join(directory, name)
         if not os.path.isdir(path):
             continue
+        file_path = os.path.join(path, "SKILL.md")
+        try:
+            stat = os.stat(file_path)
+        except OSError:
+            continue
+        candidates.append((path, stat.st_mtime_ns, stat.st_size))
+    stamp = tuple(candidates)
+    if _LIST_CACHE["stamp"] == stamp:
+        return list(_LIST_CACHE["items"])
+    items = []
+    for path, _mtime, _size in candidates:
         skill = _read_dir(path)
         if skill is None:
             continue
         items.append(_public(skill))
-    return sorted(items, key=lambda item: (item["name"].lower(), item["id"]))
+    items = sorted(items, key=lambda item: (item["name"].lower(), item["id"]))
+    _LIST_CACHE["stamp"] = stamp
+    _LIST_CACHE["items"] = items
+    return list(items)
 
 
 def get_skill(skill_id):
@@ -273,7 +295,16 @@ def build_system(common, canvas, active=None):
         parts.append(
             "# 其他可用技能\n"
             "下面这些技能这次没有展开，需要时先用 load_skill（传 skill 和 file）"
-            "读它的 SKILL.md，再按里面提到的 references 逐个读：\n" + "\n".join(others)
+            "读它的 SKILL.md，再按里面提到的 references 逐个读。"
+            "用户这轮要写提示词 / 按某种规范出图，且清单里有相关技能时，"
+            "先 load_skill 读完再 generate，不要凭空写提示词：\n" + "\n".join(others)
+        )
+    if expanded:
+        # 勾了的技能正文就在下面，模型还经常 load_skill 再读一遍，白多一轮
+        parts.append(
+            "# 技能提醒\n"
+            "本轮勾了的技能正文已在下面展开：写提示词直接按展开的规范来，"
+            "不要再 load_skill 读它们；只读正文里提到的 references 文件。"
         )
 
     # 展开的正文放在最后：前面那段（通用层 + 画布层 + 清单）越稳定，前缀缓存越有效
