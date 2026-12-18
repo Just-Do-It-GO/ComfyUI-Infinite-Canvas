@@ -113,8 +113,10 @@ export function useGraphMediaDrag({
     // 松手也交给各自的面板接走（见 onMediaDragEnd）
     const hit = document.elementFromPoint(x, y);
     const overAgent = !!hit?.closest?.(".agent-panel");
+    // 高亮只认输入框：拖到面板其他区域不点亮输入区，松手也不添加
+    const overInput = !!hit?.closest?.(".ap-input");
     const overCollect = !!hit?.closest?.(".manage-tree, .manage-grid");
-    if (mediaDragOverAgent.value !== overAgent) mediaDragOverAgent.value = overAgent;
+    if (mediaDragOverAgent.value !== overInput) mediaDragOverAgent.value = overInput;
     // 收藏区高亮：HTML5 拖放靠 dragover 自己点亮，指针手势没有这个事件，
     // 这里按落点算出目标分类（和资产库的 GRID_DROP 同一套标记）再通知面板
     const rowEl = hit?.closest?.(".tree-row");
@@ -172,6 +174,7 @@ export function useGraphMediaDrag({
     let dropId = mediaDropTarget.value;
     let zone = mediaDragZone.value;
     let overAgent = mediaDragOverAgent.value;
+    let overInput = mediaDragOverAgent.value;
     let collectKey = session?.collectKey || "";
     let pos = mediaDrag.value ? { x: mediaDrag.value.x, y: mediaDrag.value.y } : null;
     // 以松手位置为准重新判定落点：最后一次 pointermove 可能还在区域外，
@@ -180,6 +183,7 @@ export function useGraphMediaDrag({
       pos = { x: event.clientX, y: event.clientY };
       const hit = document.elementFromPoint(event.clientX, event.clientY);
       overAgent = !!hit?.closest?.(".agent-panel");
+      overInput = !!hit?.closest?.(".ap-input");
       const overCollect = !!hit?.closest?.(".manage-tree, .manage-grid");
       dropId = overAgent || overCollect
         ? ""
@@ -204,11 +208,14 @@ export function useGraphMediaDrag({
     mediaDragOverAgent.value = false;
     mediaDrag.value = null;
     if (!session?.moved || !pos) return;
-    // 拖到对话面板：把这批素材交给面板当附件，画布上不新建节点
+    // 拖到对话面板：只有落在输入框上才把这批素材交给面板当附件；
+    // 面板其他区域不添加也不建节点，直接忽略。画布上始终不新建节点
     if (overAgent) {
-      window.dispatchEvent(
-        new CustomEvent("infinite-canvas:agent-attach", { detail: { items: session.items } })
-      );
+      if (overInput) {
+        window.dispatchEvent(
+          new CustomEvent("infinite-canvas:agent-attach", { detail: { items: session.items } })
+        );
+      }
       return;
     }
     // 拖到资产库的「收藏资产」上：交给收藏面板，按落点判断落到哪个分类

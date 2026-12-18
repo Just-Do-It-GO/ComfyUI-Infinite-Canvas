@@ -4,9 +4,8 @@
     @click.stop
     @keydown.stop
     @keydown.esc="liveOpen = false"
-    @dragover.prevent="onPanelDragOver"
-    @dragleave.prevent="onPanelDragLeave"
-    @drop.prevent="onDrop"
+    @dragover.prevent
+    @drop.prevent
   >
     <header class="ap-head">
       <div class="ap-title">
@@ -285,17 +284,7 @@ async function confirmClear() {
 // 输入区的拖放落点挂在整个面板上（消息区 / 输入区都算），具体逻辑在 InputBar 里
 const inputRef = ref(null);
 
-function onPanelDragOver(event) {
-  inputRef.value?.onPanelDragOver(event);
-}
 
-function onPanelDragLeave(event) {
-  inputRef.value?.onPanelDragLeave(event);
-}
-
-function onDrop(event) {
-  inputRef.value?.onDrop(event);
-}
 
 // 顶栏齿轮：打开模型配置（输入区的模型菜单里也有同一个入口）
 function openSettings() {

@@ -1,5 +1,11 @@
 <template>
-  <footer class="ap-input" :class="{ 'is-drop': dropActive }">
+  <footer
+    class="ap-input"
+    :class="{ 'is-drop': dropActive }"
+    @dragover.prevent="onInputDragOver"
+    @dragleave.prevent="onInputDragLeave"
+    @drop.prevent="onDrop"
+  >
     <div v-if="pendingFiles.length" class="ap-pending">
       <div
         v-for="(att, i) in pendingFiles"
@@ -501,7 +507,7 @@ const TEXT_CARD_CHARS = 2000;
 // 节点媒体条拖出来的私有类型；和 App.vue、Node/index.vue 保持同一个字符串
 const NODE_MEDIA_DRAG_TYPE = "application/x-infinite-canvas-asset";
 
-// 修饰键拖素材（画布手势）落在面板上时也会点亮输入区：
+// 修饰键拖素材（画布手势）落在输入框上时也会点亮输入区：
 // 那条路径不走 HTML5 拖放，拿不到 dragover，只能看 useGraph 的状态
 const dropActive = computed(() => dragging.value || !!graph?.mediaDragOverAgent?.value);
 
@@ -547,7 +553,8 @@ function onPaste(event) {
   }
 }
 
-// 面板整体都能接拖放：除了系统文件，还能接资产库的文件和画布节点上的素材
+// 只有输入框接拖放：系统文件、资产库文件、画布节点素材都只认 .ap-input 这块落点，
+// 拖到面板其他区域不高亮也不添加
 function hasAcceptedDrag(event) {
   const types = Array.from(event.dataTransfer?.types || []);
   return (
@@ -557,14 +564,13 @@ function hasAcceptedDrag(event) {
   );
 }
 
-// 落点挂在父组件的 .agent-panel 上（整个面板都能接），所以这三个要对父组件暴露
-function onPanelDragOver(event) {
+function onInputDragOver(event) {
   if (!hasAcceptedDrag(event)) return;
   dragging.value = true;
 }
 
-function onPanelDragLeave(event) {
-  // 在面板内部子元素之间移动不算离开
+function onInputDragLeave(event) {
+  // 在输入框内部子元素（附件芯片、按钮）之间移动不算离开
   if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget)) return;
   dragging.value = false;
 }
@@ -1126,8 +1132,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("drop", resetPanelDrag, true);
 });
 
-// 对外：拖放落点挂在父组件的 .agent-panel 上，Esc 由父组件转发进来
-defineExpose({ onPanelDragOver, onPanelDragLeave, onDrop, closePopovers });
+// 对外：拖放落点就在本组件的输入框上，不再需要父组件转发；Esc 由父组件转发进来
+defineExpose({ closePopovers });
 </script>
 
 <style scoped>
