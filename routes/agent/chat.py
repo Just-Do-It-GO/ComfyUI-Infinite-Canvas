@@ -68,6 +68,26 @@ def _client_gone(request):
     return getattr(request, "transport", "unknown") is None
 
 
+def _write_signature(name, args):
+    """写类工具的去重签名：工具名 + 归一化参数。
+
+    参数里的键顺序无关，值统一转字符串，保证模型重发时能算出同一个签名。
+    只用于「这次对话里已经成功过」的判重，不参与任何业务判断。
+    """
+    if not isinstance(args, dict):
+        return ""
+    items = []
+    for key in sorted(args):
+        value = args[key]
+        if isinstance(value, (dict, list)):
+            try:
+                value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+            except Exception:
+                value = str(value)
+        items.append(f"{key}={value}")
+    return name + "|" + "&".join(items)
+
+
 def _pick_skills(raw):
     """本轮展开的技能：用户在输入框里用 / 勾上的那几个。
 
@@ -500,6 +520,10 @@ async def agent_chat(request):
     thinking_path = ""
     # 工具集恒为全量：技能只是知识包，不决定这一轮能用什么
     specs = _agent_tools.tool_specs()
+    # 本次对话里已经成功执行过的写操作签名 → 结果。
+    # 超时重试会让模型把同一个操作再发一遍（它只看到「前端超时」，不知道其实做成了），
+    # 这里按「工具 + 参数」去重，避免画布上真被改两次
+    write_done = {}
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             rounds = max(1, min(int(cfg.get("tool_rounds") or _agent_tools.MAX_TOOL_ROUNDS), 50))
@@ -1056,54 +1080,92 @@ async def agent_chat(request):
                             )
                         )
                     elif _agent_tools.is_write_tool(name):
-                        command_id = f"{call_id}_{name}"
-                        # 内部等待按「画布 + 命令」建键：两个标签页可能拿到相同的
-                        # call_id，只按命令 id 存会互相抢结果
-                        pending_key = f"{canvas_id}::{command_id}"
-                        # 先把等待注册好再推给前端：前端执行很快，若先推后注册，
-                        # 回传的结果会因为找不到 future 被丢掉
-                        _wait_tool_result(pending_key)
-                        mine.add(pending_key)
-                        # 过程流里先占一条「正在…」：等用户点确认的这段时间
-                        # 界面上要能看到它在等什么，而不是一片空白
-                        await resp.write(
-                            sse({"tool_start": {"id": call_id, "name": name, "args": args}})
-                        )
-                        await resp.write(
-                            sse(
-                                {
-                                    "tool_call": {
-                                        "id": call_id,
-                                        "command_id": command_id,
-                                        "name": name,
-                                        "args": args,
-                                        # 低风险操作前端直接执行，不弹确认卡
-                                        "auto": _agent_tools.is_auto_tool(name),
+                        # 幂等：同一个工具 + 同一份参数这次对话里已经执行成功过，就别再做了一遍。
+                        # 起因是超时重试——前端执行慢于 120 秒（或结果在超时之后才回来）时，
+                        # 模型看到「等待前端执行超时」会换一个 call_id 重发同一个操作，
+                        # 于是画布上真的建出两个节点 / 连着断两次同样的线（2026-12-18 实测）
+                        sig = _write_signature(name, args)
+                        done_before = write_done.get(sig) if sig else None
+                        if done_before is not None:
+                            result = done_before
+                            await resp.write(
+                                sse(
+                                    {
+                                        "tool_start": {
+                                            "id": call_id,
+                                            "name": name,
+                                            "args": args,
+                                        }
                                     }
-                                }
+                                )
                             )
-                        )
-                        result = await _await_tool_result(pending_key)
-                        # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
-                        info = result if isinstance(result, dict) else {}
-                        write_ok = not (info.get("error") or info.get("dismissed"))
-                        await resp.write(
-                            sse(
-                                {
-                                    "tool_done": {
-                                        "id": call_id,
-                                        "name": name,
-                                        "ok": write_ok,
-                                        "error": ""
-                                        if write_ok
-                                        else str(info.get("message") or info.get("error") or "执行失败"),
-                                        "detail": str(info.get("message") or ""),
-                                        # 用户点了「忽略」：前端显示「已跳过」，不标红
-                                        "cancelled": bool(info.get("dismissed")),
+                            await resp.write(
+                                sse(
+                                    {
+                                        "tool_done": {
+                                            "id": call_id,
+                                            "name": name,
+                                            "ok": True,
+                                            "detail": f"{result.get('message') or ''}"
+                                            "（这次操作之前已经成功执行过，未重复执行）",
+                                            "deduped": True,
+                                        }
                                     }
-                                }
+                                )
                             )
-                        )
+                        else:
+                            command_id = f"{call_id}_{name}"
+                            # 内部等待按「画布 + 命令」建键：两个标签页可能拿到相同的
+                            # call_id，只按命令 id 存会互相抢结果
+                            pending_key = f"{canvas_id}::{command_id}"
+                            # 先把等待注册好再推给前端：前端执行很快，若先推后注册，
+                            # 回传的结果会因为找不到 future 被丢掉
+                            _wait_tool_result(pending_key)
+                            mine.add(pending_key)
+                            # 过程流里先占一条「正在…」：等用户点确认的这段时间
+                            # 界面上要能看到它在等什么，而不是一片空白
+                            await resp.write(
+                                sse({"tool_start": {"id": call_id, "name": name, "args": args}})
+                            )
+                            await resp.write(
+                                sse(
+                                    {
+                                        "tool_call": {
+                                            "id": call_id,
+                                            "command_id": command_id,
+                                            "name": name,
+                                            "args": args,
+                                            # 低风险操作前端直接执行，不弹确认卡
+                                            "auto": _agent_tools.is_auto_tool(name),
+                                        }
+                                    }
+                                )
+                            )
+                            result = await _await_tool_result(pending_key)
+                            # 执行成功就记下签名，供后面的重复调用直接复用
+                            info_done = result if isinstance(result, dict) else {}
+                            if sig and not (info_done.get("error") or info_done.get("dismissed")):
+                                write_done[sig] = info_done
+                            # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
+                            info = result if isinstance(result, dict) else {}
+                            write_ok = not (info.get("error") or info.get("dismissed"))
+                            await resp.write(
+                                sse(
+                                    {
+                                        "tool_done": {
+                                            "id": call_id,
+                                            "name": name,
+                                            "ok": write_ok,
+                                            "error": ""
+                                            if write_ok
+                                            else str(info.get("message") or info.get("error") or "执行失败"),
+                                            "detail": str(info.get("message") or ""),
+                                            # 用户点了「忽略」：前端显示「已跳过」，不标红
+                                            "cancelled": bool(info.get("dismissed")),
+                                        }
+                                    }
+                                )
+                            )
                     else:
                         cached = read_results.get(call_id)
                         if cached is None:

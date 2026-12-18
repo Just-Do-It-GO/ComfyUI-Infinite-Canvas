@@ -51,6 +51,47 @@ def _trace_note(item):
     )
 
 
+def _results_note(item):
+    """把上一轮真实落盘的产物文件名附在助手消息末尾。
+
+    为什么要有这个：助手正文里提到的文件名只是它「以为」的（经常记错、或者那批文件
+    根本没跑成功），而 results 是前端拿到真实产物后写回去的事实。用户说「刚才那张」
+    时，模型如果只信自己上一轮说过的话，就会拿着一个不存在的文件名反复 inspect、
+    甚至跑去 view_asset 看错图。这里把事实直接钉在历史里。
+    """
+    results = item.get("results")
+    if not isinstance(results, list) or not results:
+        return ""
+    parts = []
+    for res in results[:4]:
+        if not isinstance(res, dict):
+            continue
+        label = str(res.get("label") or res.get("workflow") or "产物")[:40]
+        files = []
+        for ref in (res.get("refs") or [])[:6]:
+            if not isinstance(ref, dict):
+                continue
+            name = str(ref.get("name") or ref.get("filename") or "")[:120]
+            if name:
+                files.append(name)
+        texts = res.get("texts")
+        text_n = len(texts) if isinstance(texts, list) else 0
+        bits = []
+        if files:
+            bits.append("文件 " + "、".join(files))
+        if text_n:
+            bits.append(f"文本 {text_n} 段")
+        if bits:
+            parts.append(f"{label}: " + "，".join(bits))
+    if not parts:
+        return ""
+    return (
+        "\n\n（这一轮实际产生的文件，以此为准，正文里写错的文件名不算数："
+        + "；".join(parts)
+        + "）"
+    )
+
+
 # 附件里允许进多模态消息的图片类型
 _IMAGE_MIME = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"}
 
@@ -418,7 +459,7 @@ def _build_messages(
         text = str(item.get("content") or item.get("text") or "")[:20000]
         # 上一轮的工具轨迹：附在助手消息末尾，模型下一轮才知道自己做过什么
         if role == "assistant":
-            text = text[:20000] + _trace_note(item)
+            text = text[:20000] + _results_note(item) + _trace_note(item)
         # 图片附件：只在启用视觉模型时带上，且只带用户消息里的
         vision_images = []
         files = []
