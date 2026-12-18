@@ -138,38 +138,81 @@
         @click="openPreview(res, ii)"
         @dblclick="onItemDblClick($event, res, ii)"
         @keydown.enter.prevent="openPreview(res, ii)"
+        @mousedown="onItemMouseDown"
         @dragstart="onItemDragStart($event, res, ii)"
       >
-        <img
-          v-if="item.kind === 'image'"
-          :src="item.thumbUrl || item.url"
-          :alt="item.name"
-          loading="lazy"
-          draggable="false"
-        />
+        <!-- 单图：图 + 文件名。文件名要显示但不能把 fit-content 的卡片撑宽，
+              CSS 里用 width:0 + min-width:100% 让它不参与卡片宽度计算；
+              多图时格子是统一 4:3 裁切，文件名放不下就不显示（title 里有） -->
+        <template v-if="item.kind === 'image'">
+          <img
+            :src="item.thumbUrl || item.url"
+            :alt="item.name"
+            loading="lazy"
+            draggable="false"
+          />
+          <span v-if="res.items.length === 1" class="ap-gen-file">{{ item.name }}</span>
+        </template>
         <!-- 视频不自动播，也不挂原生 controls：
              原生 controls 会让浏览器在双击 / 右键时抢走全屏，而 dblclick 的
-             preventDefault 拦不住这条内置媒体行为。所以改用自定义播放按钮 +
-             pointer-events:none 的视频层，双击就稳稳走应用自己的全屏预览。 -->
-        <video
-          v-else-if="item.kind === 'video'"
-          :src="item.url"
-          class="ap-gen-video"
-          playsinline
-          preload="metadata"
-          draggable="false"
-        />
-        <button
-          v-if="item.kind === 'video'"
-          class="ap-gen-play"
-          type="button"
-          title="播放"
-          @click.stop="togglePlay($event)"
-        >
-          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-            <path d="M7 4.5v15l13-7.5z" fill="currentColor" />
-          </svg>
-        </button>
+             preventDefault 拦不住这条内置媒体行为。所以改用底部控制条 +
+             pointer-events:none 的视频层：点画面 / 双击都稳稳走应用自己的
+             全屏预览，进度条拖拽也不会误触预览。 -->
+        <!-- 视频和控制条必须包在同一个 template 里走同一条 v-if / v-else-if 链：
+              div 单独平级插进来会把链截断，后面的 <span v-else> 文件名就会
+              错挂到图片条目上（图片下面冒出文件名、卡片被长文件名撑宽，
+              图反而填不满格子） -->
+        <template v-else-if="item.kind === 'video'">
+          <video
+            :src="item.url"
+            class="ap-gen-video"
+            playsinline
+            preload="metadata"
+            draggable="false"
+            @loadedmetadata="onVideoMeta(item, $event)"
+            @timeupdate="onVideoTime(item, $event)"
+            @play="onVideoPlayState(item, true)"
+            @pause="onVideoPlayState(item, false)"
+            @ended="onVideoPlayState(item, false)"
+          />
+          <!-- 控制条自己吃掉点击 / 双击 / 拖拽事件：拖进度条、点播放键都不会
+               冒泡到格子（那会打开全屏预览或发起拖节点） -->
+          <div
+            class="ap-gen-vbar"
+            @click.stop
+            @dblclick.stop
+            @mousedown.stop="onBarMouseDown"
+            @dragstart.stop.prevent
+          >
+          <button
+            class="ap-gen-vbtn"
+            type="button"
+            :title="vstate(item).playing ? '暂停' : '播放'"
+            @click.stop="toggleVideoPlay($event)"
+          >
+            <svg v-if="!vstate(item).playing" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <path d="M7 4.5v15l13-7.5z" fill="currentColor" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+              <path d="M7 4.5v15M17 4.5v15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
+            </svg>
+          </button>
+          <span class="ap-gen-vtime">
+            {{ fmtTime(vstate(item).current) }} / {{ fmtTime(vstate(item).duration) }}
+          </span>
+          <input
+            class="ap-gen-vseek"
+            type="range"
+            min="0"
+            :max="vstate(item).duration || 0"
+            step="0.01"
+            :value="vstate(item).current"
+            :style="{ '--progress': videoProgress(item) }"
+            :aria-label="`${item.name} 播放进度`"
+            @input="seekVideo($event)"
+          />
+          </div>
+        </template>
         <audio
           v-else-if="item.kind === 'audio'"
           :src="item.url"
@@ -303,17 +346,49 @@ const generatingNote = computed(() => {
   return "出图几十秒、视频几分钟，先别关面板";
 });
 
-// 拖产物到画布：载荷和资产库拖图完全一致（[{filename, subfolder, type}]），
-// 所以落空白处新建节点、落节点上追加素材都由画布那段代码接管
+// 控制条和「拖格子去画布 / 对话框」是两套手势，不能互相抢：
+// 按在控制条上就是要拖进度条。但 HTML5 拖拽的源是 draggable 的格子本身，
+// dragstart 也发在格子上，拦截器放在条子上收不到；于是按下时记一个
+// 「这次按在条上」的标记，格子的 dragstart 见到标记就取消拖拽——
+// 取消之后 mousemove 回到进度条上，拖动就变成正常的 seek。
+let barPress = false;
+
+function onBarMouseDown() {
+  barPress = true;
+}
+
+function onItemMouseDown() {
+  // 条子上的 mousedown 被 .stop 拦在下面，传不到这里；
+  // 能传到这里的都是条子以外的按压，顺手清掉标记，
+  // 免得上一次按条子的残留误杀下一次真拖拽
+  barPress = false;
+}
+
+function releaseBarPress() {
+  barPress = false;
+}
+
+// 拖产物到画布 / 对话框：载荷和资产库拖图完全一致（[{filename, subfolder, type}]），
+// 所以落空白处新建节点、落节点上追加素材、落进输入框加附件都由各自那段代码接管
 function onItemDragStart(event, res, index) {
-  const ref = res?.refs?.[index];
-  if (!ref || !ref.filename || !event.dataTransfer) return;
+  if (barPress) {
+    barPress = false;
+    // 这次拖动是从控制条上起的手：取消 HTML5 拖拽，把鼠标事件还给进度条
+    event.preventDefault();
+    return;
+  }
+  const ref = refOfItem(res, index);
+  if (!ref || !event.dataTransfer) return;
   event.dataTransfer.effectAllowed = "copy";
   event.dataTransfer.setData("text/plain", ref.filename);
   event.dataTransfer.setData(
     FILE_ASSET_DRAG_TYPE,
     JSON.stringify([
-      { filename: ref.filename, subfolder: ref.subfolder || "", type: ref.type || "output" },
+      {
+        filename: ref.filename,
+        subfolder: ref.subfolder || "",
+        type: ref.type || "output",
+      },
     ])
   );
   // 和其他素材入口共用同一套堆叠影像；图片 / 视频用缩略图，音频等仍克隆格子显示名称
@@ -325,6 +400,24 @@ function onItemDragStart(event, res, index) {
   setDragPreview(event, [layer]);
 }
 
+/** 产物对应的文件引用。正常从 refs 拿；个别老消息 / 推送路径只有 url 的话，
+ *  从 /view 地址把 filename / subfolder / type 解回来，拖放照样能用 */
+function refOfItem(res, index) {
+  const ref = res?.refs?.[index];
+  if (ref && ref.filename) return ref;
+  const item = res?.items?.[index];
+  const query = new URLSearchParams(String(item?.url || "").split("?")[1] || "");
+  const filename = query.get("filename");
+  if (!filename) return null;
+  return {
+    filename,
+    subfolder: query.get("subfolder") || "",
+    type: query.get("type") || "output",
+    name: item?.name || filename,
+    kind: item?.kind || "",
+  };
+}
+
 // 双击产物时走应用自己的全屏预览，而不是让浏览器接管。
 function onItemDblClick(event, res, index) {
   event.preventDefault();
@@ -332,11 +425,24 @@ function onItemDblClick(event, res, index) {
   openPreview(res, index);
 }
 
-// 视频播放按钮：只切播放 / 暂停，不再挂原生 controls（避免浏览器抢全屏）。
-// 直接通过事件目标定位所在格子里的 <video>，不用 src 匹配（currentSrc 是
-// 解析后的绝对地址，和 item.url 的相对路径对不上）。
-function togglePlay(event) {
-  const el = event.currentTarget?.closest?.('.ap-gen-item')?.querySelector('video');
+// ---------------------------------------------------------------- 视频控制条
+// 每个视频格子一份播放状态（按 url 记），控制条靠它显示进度 / 时间。
+// 操作落到具体的 <video> 上时从事件目标反查所在格子——currentSrc 是解析后
+// 的绝对地址，和 item.url 的相对路径对不上，不能拿 src 匹配。
+const videoStates = reactive({});
+
+function vstate(item) {
+  const key = item.url || item.name;
+  if (!videoStates[key]) videoStates[key] = { current: 0, duration: 0, playing: false };
+  return videoStates[key];
+}
+
+function videoElFrom(event) {
+  return event.currentTarget?.closest?.('.ap-gen-item')?.querySelector('video') || null;
+}
+
+function toggleVideoPlay(event) {
+  const el = videoElFrom(event);
   if (!el) return;
   if (el.paused) {
     try {
@@ -347,6 +453,39 @@ function togglePlay(event) {
   } else {
     el.pause();
   }
+}
+
+function seekVideo(event) {
+  const el = videoElFrom(event);
+  if (!el) return;
+  el.currentTime = Number(event.target.value) || 0;
+}
+
+function onVideoMeta(item, event) {
+  const s = vstate(item);
+  s.duration = event.target.duration || 0;
+  s.current = event.target.currentTime || 0;
+}
+
+function onVideoTime(item, event) {
+  vstate(item).current = event.target.currentTime || 0;
+}
+
+function onVideoPlayState(item, playing) {
+  vstate(item).playing = playing;
+}
+
+function videoProgress(item) {
+  const s = vstate(item);
+  if (!s.duration) return "0%";
+  return `${Math.min(100, (s.current / s.duration) * 100)}%`;
+}
+
+function fmtTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
+  const min = Math.floor(seconds / 60);
+  const sec = Math.floor(seconds % 60);
+  return `${min}:${String(sec).padStart(2, "0")}`;
 }
 
 // ---------------------------------------------------------------- 正文折叠
@@ -476,11 +615,14 @@ function onResize() {
 onMounted(() => {
   windowWidth.value = window.innerWidth;
   window.addEventListener("resize", onResize);
+  // 按在控制条上但没拖成（比如点了一下播放键就松手）也要清标记
+  window.addEventListener("mouseup", releaseBarPress);
   scheduleMeasure();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("resize", onResize);
+  window.removeEventListener("mouseup", releaseBarPress);
   if (measureFrame) cancelAnimationFrame(measureFrame);
 });
 
@@ -908,6 +1050,31 @@ async function copyPromptOf(detail) {
   max-height: 360px;
 }
 
+/* 单图的文件名：width:0 让它在 fit-content 宽度计算里贡献为 0，
+   min-width:100% 再拉回到卡片（=图片）宽度内换行——长文件名不会把卡片撑宽；
+   border-box 保证左右 padding 算在 100% 里，不溢出卡片 */
+.ap-gen-grid.is-single .ap-gen-item.is-image .ap-gen-file {
+  box-sizing: border-box;
+  width: 0;
+  min-width: 100%;
+}
+
+/* 单条视频同单图：按原始比例显示、居中。9:16 竖屏视频就是窄窄一条，
+   不塞进宽框里两边留灰边——底部控制条是 absolute 贴格子底边的，
+   格子收到跟画面同宽后，进度条也就和画面对齐了 */
+.ap-gen-grid.is-single .ap-gen-item.is-video {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.ap-gen-grid.is-single .ap-gen-item.is-video video {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 360px;
+}
+
 .ap-gen-item {
   display: block;
   border-radius: 8px;
@@ -922,7 +1089,7 @@ async function copyPromptOf(detail) {
 }
 
 /* 视频层：pointer-events:none，让点击/双击穿透到父格子（走应用预览），
-   彻底杜绝浏览器原生 controls 抢全屏。播放由右下角的小按钮接管。 */
+   彻底杜绝浏览器原生 controls 抢全屏。播放和进度由底部控制条接管。 */
 .ap-gen-item .ap-gen-video {
   display: block;
   width: 100%;
@@ -936,33 +1103,81 @@ async function copyPromptOf(detail) {
   position: relative;
 }
 
-/* 播放按钮：右下角小圆钮，点它才播放；其余位置点击照旧走全屏预览 */
-.ap-gen-play {
+/* 底部控制条：播放 / 进度 / 时间。样式对齐画布上的视频节点（VideoPlayer），
+   渐变压在画面下缘；格子是 position:relative，条子贴格子底边 */
+.ap-gen-vbar {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
+  gap: 7px;
+  padding: 6px 9px 7px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72) 40%);
+  cursor: default;
+}
+
+.ap-gen-vbtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: transparent;
+  color: #f2f2f2;
   cursor: pointer;
-  opacity: 0.9;
-  transition: opacity 0.12s ease, transform 0.12s ease;
 }
 
-.ap-gen-play svg {
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+.ap-gen-vbtn:hover {
+  color: var(--accent-yellow);
 }
 
-.ap-gen-play:hover {
-  opacity: 1;
-  transform: scale(1.1);
+.ap-gen-vtime {
+  flex: 0 0 auto;
+  font-size: 10px;
+  line-height: 1;
+  color: #e6e6e6;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ap-gen-vseek {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 3px;
+  margin: 0;
+  border-radius: 2px;
+  outline: none;
+  cursor: pointer;
+  appearance: none;
+  background: linear-gradient(
+    to right,
+    var(--accent-yellow) 0,
+    var(--accent-yellow) var(--progress, 0%),
+    rgba(255, 255, 255, 0.32) var(--progress, 0%),
+    rgba(255, 255, 255, 0.32) 100%
+  );
+}
+
+.ap-gen-vseek::-webkit-slider-thumb {
+  appearance: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-yellow);
+  border: 0;
+}
+
+.ap-gen-vseek::-moz-range-thumb {
+  width: 9px;
+  height: 9px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-yellow);
 }
 
 .ap-gen-item img,
