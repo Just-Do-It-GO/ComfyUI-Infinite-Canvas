@@ -110,7 +110,9 @@ TOOL_SPECS = [
         "function": {
             "name": "add_node",
             "description": (
-                "在画布上新建一个工作流节点（自动绑定默认工作流）。"
+                "在画布上新建一个**工作流节点**（会自动绑定一个工作流，用来跑图/跑视频）。"
+                "⚠️ 不要用它来「把一张图放到画布上」——那个用 add_image_node，"
+                "每张图有且只有这一种正确的创建方式。"
                 "用户点名的节点如果画布上已经有了，不要用这个工具重复创建，直接用那个节点；"
                 "同名节点已存在时会复用已有节点，不会建出第二个。"
                 "可选 prompt 参数在建好时直接填入提示词。"
@@ -169,11 +171,14 @@ TOOL_SPECS = [
                 "不必等上一个跑完：下游会先进入排队，上游产物落定后自动提交。"
                 "只点名一个时就只跑那一个，不要连带跑它的上下游。"
                 "提交是异步的，调用立刻返回，不要因为「还没看到产物」就停下来等用户。"
-                "mode=dispatch（默认）：节点自身已有产物时派发一个新的下游节点运行，"
-                "产物落在新节点、原节点保留（画布上会多一个节点）；"
-                "mode=rerun：原地重跑，丢弃节点上已有的产物，新结果覆盖到这个节点本身。"
-                "节点自身没有产物、只有输入素材时，默认就是原地运行。"
-                "用户说「重新运行 / 重跑 / 覆盖」时用 rerun，说「接着往下生成」时用 dispatch。"
+                "mode=rerun（默认，推荐）：原地重跑，新结果覆盖到这个节点本身。"
+                "节点上已有的旧产物会被丢弃——用户要的就是「这个节点重新出图」，"
+                "这是绝大多数情况该用的模式。"
+                "mode=dispatch：节点自身已有产物时派发一个新的下游节点运行，"
+                "产物落在新节点、原节点保留（画布上会多出一个节点，用户经常会问「怎么多了个节点」）。"
+                "只有用户明确说「接着往下生成 / 在它的结果上继续做一步」时才用 dispatch。"
+                "⚠️ 用户说「弄一个新的 / 再来一个 / 另一个 / 新建一条链」时**不要调这个工具**："
+                "那是要 add_node 建新节点，rerun 会把旧产物覆盖掉、旧内容就没了。"
             ),
             "parameters": {
                 "type": "object",
@@ -194,8 +199,12 @@ TOOL_SPECS = [
         "function": {
             "name": "connect_nodes",
             "description": (
-                "把上游节点连到下游节点，上游产物（图片）自动流入下游作为输入素材。"
-                "连上之后直接运行下游节点即可，不需要为了把图传给下游先运行上游。"
+                "把上游节点连到下游节点，上游产物（图片/视频）自动流入下游作为输入素材。"
+                "连上之后直接运行下游节点即可，不需要为了把图传给下游先运行上游"
+                "（下游会自动等上游跑完再提交）。"
+                "**多段串行生成时，参考图节点要连到每一个下游节点，不能只连第一个**："
+                "字段按类型取素材，只连第一个的话第二段起参考图就丢了。"
+                "要断掉已有连线用 disconnect_nodes。"
             ),
             "parameters": {
                 "type": "object",
@@ -210,8 +219,55 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
+            "name": "disconnect_nodes",
+            "description": (
+                "断掉画布上两个节点之间的一条连线，这条上游不再给下游供输入素材"
+                "（它之前贡献的输入素材会一并移除）。"
+                "换参考图、用户说「那条线不要了 / 别把那张图算进去」时用它；"
+                "断线不需要也不应该删节点。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "from": {"type": "string", "description": "上游节点名称"},
+                    "to": {"type": "string", "description": "下游节点名称"},
+                },
+                "required": ["from", "to"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_image_node",
+            "description": (
+                "把一张已有素材（或刚生成的产物）作为图片节点放到画布上——画布上会真的多出一个"
+                "装着这张图的节点，之后可以用 connect_nodes 连给下游工作流节点。"
+                "用户说「把这张图放到画布上 / 摆到画布 / 先在画布上放张图再连」时用它。"
+                "注意区别：attach_media 是把文件塞进某个已有节点当输入素材，画布上不新增节点；"
+                "add_image_node 才是在画布上新建一个可见的图片节点。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": {
+                        "type": "string",
+                        "description": "素材文件名，必须是 inspect（targets 选 assets）返回或最近产物名单里的真实文件名",
+                    },
+                    "title": {"type": "string", "description": "可选：节点名称，不填就用文件名"},
+                },
+                "required": ["filename"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "delete_node",
-            "description": "删除画布上的节点（运行中的会先中止）。",
+            "description": (
+                "删除画布上的节点（运行中的会先中止），它的所有连线一并删除。"
+                "只想断掉某一条连线时用 disconnect_nodes，不要为了断线删节点。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {"nodeTitle": {"type": "string"}},
@@ -223,7 +279,13 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "attach_media",
-            "description": "把素材库里的某个文件挂到节点作为输入素材。filename 必须是 inspect（targets 选 assets）返回的真实文件名。",
+            "description": (
+                "把素材库里的某个文件挂到节点作为输入素材。filename 必须是 inspect"
+                "（targets 选 assets）返回的真实文件名。"
+                "注意：只会追加输入素材，不会替换节点已有的素材；"
+                "想换参考图应该调整连线（disconnect_nodes 断旧的、connect_nodes 连新的），"
+                "往连着多条上游的节点上挂素材只会让输入越来越混。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -356,8 +418,10 @@ WRITE_TOOLS = {
     "set_param",
     "run_node",
     "connect_nodes",
+    "disconnect_nodes",
     "delete_node",
     "attach_media",
+    "add_image_node",
 }
 
 # 低风险写操作：等价于手动点一下，而且每个操作都进了撤销栈（Ctrl+Z 能退），
@@ -367,7 +431,9 @@ AUTO_TOOLS = {
     "set_prompt",
     "set_param",
     "connect_nodes",
+    "disconnect_nodes",
     "attach_media",
+    "add_image_node",
     # 跑工作流也不损失数据，只是耗时，一起放开
     "run_node",
 }
