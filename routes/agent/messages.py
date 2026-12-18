@@ -342,6 +342,42 @@ def _with_names(text, files, urls):
     return f"{text}\n\n{note}" if text else note
 
 
+def _with_attachments(text, item):
+    """把不走视觉通道的附件告诉模型。
+
+    图片以 image_url 发出去、名字由 _with_names 编号；视频 / 音频 / 文本卡
+    不在这里点名的话根本到不了上游：拖进对话框看着界面加上了，模型却完全
+    不知道有这么个素材，自然拿它当不了素材。文本卡把正文原样贴进去，模型
+    直接读得到粘贴的内容；视频 / 音频按顺序列文件名，模型调工具时能指名。
+    """
+    files = item.get("files")
+    if not isinstance(files, list):
+        return text
+    notes = []
+    cards = []
+    for f in files[:4]:
+        if not isinstance(f, dict):
+            continue
+        kind = f.get("kind")
+        name = str(f.get("name") or "")
+        if kind in ("video", "audio"):
+            label = "视频" if kind == "video" else "音频"
+            notes.append(f"{len(notes) + 1}. {name or f'附件{len(notes) + 1}'}（{label}）")
+        elif kind == "text":
+            body = str(f.get("text") or "")
+            if body.strip():
+                if len(body) > 20000:
+                    body = body[:20000] + "\n…（内容过长，已截断）"
+                cards.append(f"【文本卡：{name or '粘贴内容'}】\n{body}")
+    if notes:
+        listed = "、".join(notes)
+        note = f"（本条消息的附件按顺序是：{listed}。需要用到素材时按文件名指认）"
+        text = f"{text}\n\n{note}" if text else note
+    for card in cards:
+        text = f"{text}\n\n{card}" if text else card
+    return text
+
+
 def _build_messages(
     raw_messages, cfg, use_vision, canvas_id=None, active_skills=None, skip_images=None
 ):
@@ -396,6 +432,7 @@ def _build_messages(
                 files.append(name)
                 media.append({"slot": image_slot(item, index), "name": name, "dataUrl": url})
         text = _with_names(text, files, vision_images)
+        text = _with_attachments(text, item)
         if not text and not vision_images:
             continue
         if vision_images:
