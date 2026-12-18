@@ -142,6 +142,44 @@ function fitFieldValue(field, value) {
   return value;
 }
 
+// 提示词写入的结果要能区分「填好了」和「没填进去」。
+// setNodePrompt 在节点没绑工作流、或该工作流没有 textarea/text 字段时返回 false，
+// 且不报错——调用方以前直接忽略返回值，于是模型带着「提示词已填」的错觉去跑，
+// 出来一张和需求无关的图，下一轮 inspect 才发现 params 是空的（2026-12-18 真实案例）
+const PROMPT_OK = "提示词已填入";
+
+async function fillPrompt(node, text) {
+  if (!node) return "找不到节点，提示词没有填进去";
+  const value = String(text || "");
+  if (!value.trim()) return "提示词是空的，没有填";
+  if (node.type === "text") {
+    const ok = await graph.setNodePrompt(node.id, value);
+    return ok ? PROMPT_OK : "文本节点写入失败";
+  }
+  const workflow = String(node.data?.workflow || "");
+  if (!workflow) return "节点还没绑定工作流，提示词没有填进去（先选工作流再填）";
+  let ok = false;
+  try {
+    ok = await graph.setNodePrompt(node.id, value);
+  } catch (err) {
+    return `提示词写入报错：${err?.message || err}`;
+  }
+  if (ok) return PROMPT_OK;
+  // 写不进去时把「这个工作流到底有哪些字段」一并告诉模型，
+  // 让它改用 set_param 指定真实字段，而不是反复重试同一个空操作
+  let keys = [];
+  try {
+    const fields = await loadWorkflowFields(workflow);
+    keys = (fields || []).map((f) => f.label || f.key).filter(Boolean).slice(0, 8);
+  } catch {
+    keys = [];
+  }
+  return (
+    `提示词没有填进去：工作流「${workflow}」没有可写文本字段` +
+    (keys.length ? `（可用字段：${keys.join("、")}，请改用 set_param 指定真正接收提示词的字段）` : "")
+  );
+}
+
 // 把工具调用映射到 useGraph 的现有方法
 async function executeTool(name, args) {
   switch (name) {
@@ -152,6 +190,18 @@ async function executeTool(name, args) {
       // 直接复用同名节点，避免画布上出现两个同名节点、后续按名字操作时命中错的那个
       const wanted = String(args.title || "").trim();
       const key = wanted ? normTitle(wanted) : "";
+      // 模型常把节点名直接写成工作流名（「Qwen_2.1」「Krea2」）却忘了传 workflow：
+      // 那样节点会绑到列表第一个工作流上，后面填提示词、跑出来全是错的工作流。
+      // 标题能和某个工作流对上时，就按它绑
+      let wantedWorkflow = String(args.workflow || "").trim();
+      if (!wantedWorkflow && wanted) {
+        const list = Array.isArray(wf) ? wf : Array.isArray(wf.workflows) ? wf.workflows : [];
+        const names = list.map((item) => String(typeof item === "string" ? item : item?.name || "")).filter(Boolean);
+        const hit =
+          names.find((name) => normTitle(name) === key) ||
+          names.find((name) => normTitle(name).includes(key) || key.includes(normTitle(name)));
+        if (hit) wantedWorkflow = hit;
+      }
       let existing = key
         ? (graph.nodes?.value || []).find(
             (n) => n.type === "workflow" && normTitle(n.data?.title) === key
@@ -166,29 +216,43 @@ async function executeTool(name, args) {
           const title = normTitle(n.data?.title);
           if (!title) return false;
           // 指定了工作流就必须绑同一条，否则「画布」会把「画布(视频)」并掉
-          if (args.workflow && n.data?.workflow && n.data.workflow !== args.workflow) return false;
+          if (wantedWorkflow && n.data?.workflow && n.data.workflow !== wantedWorkflow) return false;
           return title.includes(key) || key.includes(title);
         });
         if (loose.length === 1) existing = loose[0];
       }
       if (existing) {
         const target = graph.findNode?.(existing.id) || existing;
-        if (args.workflow) {
-          target.data.workflow = args.workflow;
+        const before = String(target.data?.workflow || "");
+        // 指定/推断出的工作流才参与切换逻辑
+        // 复用节点时换工作流：params 里存的是「底层节点 id → 字段」，
+        // 换工作流后这些键全对不上，必须整体清空重来
+        if (wantedWorkflow && wantedWorkflow !== before) {
+          target.data.workflow = wantedWorkflow;
           target.data.params = {};
         }
-        if (args.prompt) await graph.setNodePrompt(target.id, args.prompt);
-        return { ok: true, message: `节点「${target.data?.title || wanted}」已存在，直接复用（未新建）` };
+        // 提示词要看 setNodePrompt 的实际结果：写不进去（节点没绑工作流 / 该工作流
+        // 没有提示词字段）时必须如实报告，否则模型会以为填好了，下一轮 inspect 才发现是空的
+        const filled = args.prompt ? await fillPrompt(target, args.prompt) : "";
+        const switched = !!wantedWorkflow && wantedWorkflow !== before;
+        return {
+          ok: true,
+          message:
+            `节点「${target.data?.title || wanted}」已存在，直接复用（未新建）` +
+            (switched ? `；工作流已切换为「${wantedWorkflow}」，参数已重置` : "") +
+            (args.prompt ? `；${filled}` : ""),
+        };
       }
       // 落在当前视窗中心，并复用画布的占位计算（撞上已有节点就往下挪）：
       // 以前是固定坐标 + 粗略碰撞，连续建几个就叠在一起
       const id = graph.addNode(graph.slotInView?.() || { x: 0, y: 0 });
       if (!id) throw new Error("新建节点失败");
-      // 指定了工作流就换掉默认的：以前这个参数被静默忽略，模型以为绑上了其实没有
-      if (args.workflow) {
+      // 指定了工作流（或标题就是工作流名）就换掉默认的：
+      // 以前这个参数被静默忽略，模型以为绑上了其实没有
+      if (wantedWorkflow) {
         const node = graph.findNode?.(id);
         if (node) {
-          node.data.workflow = args.workflow;
+          node.data.workflow = wantedWorkflow;
           node.data.params = {};
         }
       }
@@ -198,13 +262,23 @@ async function executeTool(name, args) {
         const applied = graph.renameNode(id, args.title);
         if (!applied) throw new Error(`节点已创建但改名「${args.title}」失败`);
       }
-      if (args.prompt) await graph.setNodePrompt(id, args.prompt);
+      if (args.prompt) {
+        const filled = await fillPrompt(graph.findNode?.(id), args.prompt);
+        if (filled !== PROMPT_OK) {
+          // 节点建出来了但提示词没落盘：不能回「已新建」就完事，
+          // 模型会带着「提示词已填」的错觉继续往下跑，出一堆无关的图
+          return { ok: true, message: `已新建节点「${args.title || ""}」，但${filled}` };
+        }
+      }
       return { ok: true, message: `已新建节点「${args.title || ""}」` };
     }
     case "set_prompt": {
       const node = findNodeByTitle(args.nodeTitle);
       if (!node) throw nodeNotFound(args.nodeTitle);
-      await graph.setNodePrompt(node.id, args.text || "");
+      // 用 fillPrompt 而不是裸调 setNodePrompt：写不进去要抛错让模型看见，
+      // 否则它会回「已设置提示词」，实际节点参数还是空的
+      const filled = await fillPrompt(node, args.text);
+      if (filled !== PROMPT_OK) throw new Error(`「${args.nodeTitle}」${filled}`);
       return { ok: true, message: `已设置「${args.nodeTitle}」提示词` };
     }
     case "set_param": {
@@ -238,18 +312,25 @@ async function executeTool(name, args) {
           toast.error(`「${args.nodeTitle}」提交失败：${err?.message || err}`);
         });
       };
-      // mode=rerun：原地重跑，先丢弃节点上已有的产物，新结果覆盖回该节点。
-      // 否则（默认 dispatch）和画布上点运行一致：有产物就派发下游，原节点保留
-      const rerun = String(args.mode || "").trim() === "rerun";
+      // 默认原地重跑（rerun）：用户说「跑一下」要的是这个节点重新出图，
+      // 不是画布上凭空多一个节点。以前默认 dispatch，节点有产物就派生新节点，
+      // 用户只会看到「怎么多了个节点」，然后 agent 又提议删它（2026-12-18 真实案例）
+      const mode = String(args.mode || "").trim();
+      const rerun = mode !== "dispatch";
       const ownCount = (node.data?.media || []).length;
       if (rerun) {
         graph.setNodeMedia?.(node.id, []);
         submit(node.id);
-        // 节点本来是空的时候没有「产物被丢弃」这回事，说成丢弃只会让人以为删了东西
+        // 节点本来是空的时候没有「产物被丢弃」这回事，说成丢弃只会让人以为删了东西。
+        // 有产物被覆盖时必须说得很重：用户如果本意是「再做一个新的」，
+        // 这里就已经把旧结果弄丢了，模型需要立刻意识到自己做错了（2026-12-18 真实案例：
+        // 用户说「弄一个新的人物，创建新的节点」，agent 却原地 rerun 把旧角色覆盖了）
         return {
           ok: true,
           message: ownCount
-            ? `已原地重跑「${args.nodeTitle}」（异步，立即返回；原有 ${ownCount} 张产物已丢弃，新结果会覆盖到该节点）`
+            ? `已原地重跑「${args.nodeTitle}」（异步立即返回），该节点原有 ${ownCount} 张产物已丢弃、新结果覆盖到此节点。`
+              + "⚠️ 如果用户要的是「再做一个新的 / 新建一条链 / 另一个角色」，这次操作是错的："
+              + "旧结果已被覆盖。下次这类需求请用 add_node 建新节点并 connect_nodes 连线，不要 rerun 已有节点。"
             : `已提交运行「${args.nodeTitle}」（异步，立即返回，只提交了这一个节点），结果会填到这个节点`,
         };
       }
@@ -291,6 +372,32 @@ async function executeTool(name, args) {
           (fed ? `，${args.to} 现有 ${fed} 张输入素材` : ""),
       };
     }
+    case "disconnect_nodes": {
+      const from = findNodeByTitle(args.from);
+      const to = findNodeByTitle(args.to);
+      if (!from) throw new Error(`找不到节点「${args.from}」`);
+      if (!to) throw new Error(`找不到节点「${args.to}」`);
+      if (from.id === to.id) throw new Error(`「${args.from}」和「${args.to}」是同一个节点`);
+      // 两个方向都认：模型偶尔会把 from / to 说反，方向反了就如实断掉并说明
+      const hits = (graph.edges?.value || []).filter(
+        (edge) =>
+          (edge.source === from.id && edge.target === to.id) ||
+          (edge.source === to.id && edge.target === from.id),
+      );
+      if (!hits.length) {
+        throw new Error(`「${args.from}」和「${args.to}」之间没有连线，无需断开`);
+      }
+      // cutEdges 断线后，useGraphMedia 的监听会按 sourceId 把这条上游
+      // 之前贡献的输入素材从下游精确回收，不需要手动清
+      const cut = graph.cutEdges?.(hits.map((edge) => edge.id)) || hits.length;
+      const fed = (graph.findNode?.(to.id)?.data?.inputMedia || to.data?.inputMedia || []).length;
+      return {
+        ok: true,
+        message:
+          `已断开「${args.from}」和「${args.to}」之间的连线（${cut} 条），` +
+          `这条上游贡献的输入素材已移除，「${args.to}」现在剩 ${fed} 张输入素材`,
+      };
+    }
     case "delete_node": {
       // 只能用精确名字：前缀 / 模糊匹配在这里是删错节点的风险来源
       const found = exactNode(args.nodeTitle);
@@ -298,9 +405,50 @@ async function executeTool(name, args) {
       graph.deleteNode(found.node.id);
       return { ok: true, message: `已删除节点「${found.node.data?.title || args.nodeTitle}」` };
     }
+    case "add_image_node": {
+      // 真正「把图放到画布上」：新建一个只装图、不绑工作流的图片节点。
+      // 和 attach_media 的区别就在这——那个是把文件塞进已有节点的输入，画布上不多东西
+      const file = await fetchAssetFile(args.filename);
+      if (!file) throw new Error(`素材库里找不到「${args.filename}」，先用 inspect 确认真实文件名`);
+      const slot = graph.slotInView?.() || { x: 0, y: 0 };
+      graph.captureUndo?.();
+      const id = graph.addNode(slot);
+      if (!id) throw new Error("在画布上新建图片节点失败");
+      // 图片节点不绑工作流：它是纯素材容器，绑了工作流反而会让它去跑图
+      const node = graph.findNode?.(id);
+      if (node) {
+        node.data.workflow = "";
+        node.data.params = {};
+      }
+      // 传 File 本身而不是 {...file}：展开会把 File 变成普通对象，
+      // 丢失原型上的 type 取值语义，appendMedia → filesToPlaceholders 里
+      // file.type.startsWith(...) 直接抛 "Cannot read properties of undefined"（2026-12-18 实测）
+      const ok = graph.appendMedia?.(id, [file]);
+      if (!ok) throw new Error(`节点建好了但图片没挂上去：${args.filename}`);
+      const title = String(args.title || "").trim() || String(file.name || args.filename);
+      const applied = graph.renameNode?.(id, title);
+      if (!applied) throw new Error(`图片节点建好了但改名「${title}」失败`);
+      return {
+        ok: true,
+        message:
+          `已在画布上新建图片节点「${title}」，装着 ${args.filename}。` +
+          "要让它给下游供图，用 connect_nodes 把这个节点连给下游工作流节点，然后只跑下游。",
+      };
+    }
     case "attach_media": {
       const node = findNodeByTitle(args.nodeTitle);
       if (!node) throw nodeNotFound(args.nodeTitle);
+      // 节点已经有上游连线时，再挂素材只会让输入越叠越混（用户的真实诉求往往是
+      // 「换参考图」，那应该断旧线连新线）。这里直接拒绝并指路，别默默塞进去
+      const upstream = (graph.edges?.value || []).filter((edge) => edge.target === node.id);
+      if (upstream.length) {
+        const names = new Map((graph.nodes?.value || []).map((n) => [n.id, n.data?.title || n.id]));
+        const list = upstream.map((e) => `「${names.get(e.source) || e.source}」`).join("、");
+        throw new Error(
+          `「${args.nodeTitle}」已经有上游连线（${list}），attach_media 只会往上叠加素材、不会替换。` +
+          `想换参考图请用 disconnect_nodes 断掉不要的那条，再把新图用 add_image_node 建成节点后 connect_nodes 连过来`
+        );
+      }
       const file = await fetchAssetFile(args.filename);
       if (!file) throw new Error(`素材库里找不到「${args.filename}」`);
       const ok = graph.appendMedia(node.id, [file]);

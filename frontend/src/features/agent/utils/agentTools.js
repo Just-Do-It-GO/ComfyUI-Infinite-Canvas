@@ -11,8 +11,10 @@ const TOOL_LABELS = {
   set_param: "设置参数",
   run_node: "运行节点",
   connect_nodes: "连接节点",
+  disconnect_nodes: "断开连线",
   delete_node: "删除节点",
   attach_media: "挂载素材",
+  add_image_node: "图片放入画布",
   inspect: "查看信息",
   // 合并进 inspect 之前的工具名，技能文件里可能还在用
   list_nodes: "查看画布节点",
@@ -228,10 +230,14 @@ export function toolArgsDesc(name, args) {
       return `运行「${args.nodeTitle}」`;
     case "connect_nodes":
       return `「${args.from}」→「${args.to}」`;
+    case "disconnect_nodes":
+      return `断开「${args.from}」✕「${args.to}」`;
     case "delete_node":
       return `删除「${args.nodeTitle}」`;
     case "attach_media":
       return `「${args.nodeTitle}」挂载 ${args.filename}`;
+    case "add_image_node":
+      return `画布新建图片节点 ${args.filename}`;
     case "inspect":
       return `查看 ${(args.targets || []).join(" / ") || "信息"}`;
     default:
