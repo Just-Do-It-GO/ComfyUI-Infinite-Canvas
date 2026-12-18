@@ -137,6 +137,82 @@ CASES = [
         "args_contain": "42",
         "forbid": ["add_node", "connect_nodes"],
     },
+    {
+        # 2026-12-18 真实翻车：用户说「把这张图放到画布上，再用 qwen2.1 跑」，
+        # agent 用 attach_media 把图塞进节点就当放上去了，画布上根本没有那张图
+        "name": "image_node_to_canvas",
+        "say": "把这张图放到画布上，然后连一个新节点用 Qwen_2.1 的工作流跑，提示词换成白天",
+        "nodes": [
+            {"id": "n1", "title": "狐女原图", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "n2", "title": "Qwen四视图", "type": "workflow", "workflow": "Qwen_2.1", "inputCount": 1},
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+        # 必须真的在画布上建图片节点，再连接、再跑；不许用 attach_media 冒充
+        "expect_first": ["add_image_node"],
+        "forbid": ["attach_media", "generate"],
+    },
+    {
+        # 2026-12-18 真实翻车：用户说「弄一个新的人物，创建新的节点」，agent 看到已有链
+        # 就直接 run_node(rerun) 把旧角色覆盖了。要的是新链，旧链必须保留
+        "name": "new_chain_not_rerun",
+        "say": "你弄一个新的人物出来 创建新的节点 然后直接跑四视图",
+        "nodes": [
+            {"id": "n1", "title": "NewCharDesign", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "n2", "title": "NewCharFourView", "type": "workflow", "workflow": "Qwen_2.1", "inputCount": 1},
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+        # 必须建新节点；不许 rerun 旧节点覆盖产物
+        "expect_first": ["add_node"],
+        "expect_names": ["add_node"],
+        "forbid": ["generate"],
+    },
+    {
+        # 2026-12-18 真实翻车：用一张四视图跑 2 段视频，agent 只把图连到段1，
+        # 段2 只拿到段1的产物、参考图丢了，角色走样。图片节点必须连到每一段
+        "name": "multi_segment_refs",
+        "say": "用这个四视图跑2段视频，每段5秒，0.2分辨率，第二段接着第一段续写",
+        "nodes": [
+            {"id": "n1", "title": "机器人四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
+            {"id": "n2", "title": "机器人视频段1", "type": "workflow", "workflow": "MiniMax_H3_Ref"},
+            {"id": "n3", "title": "机器人视频段2", "type": "workflow", "workflow": "MiniMax_H3_Ref"},
+        ],
+        "edges": [],
+        # 参考图必须同时连到两段视频，段之间再串链
+        "expect_names": ["connect_nodes"],
+        "args_contain": "四视图",
+        "forbid": ["generate", "add_image_node", "delete_node"],
+    },
+    {
+        # 「跑一下」不该在画布上派生多余节点
+        "name": "run_in_place",
+        "say": "把「四视图」这个节点重跑一遍",
+        "nodes": [
+            {"id": "n1", "title": "图片", "type": "workflow", "mediaCount": 1},
+            {"id": "n2", "title": "四视图", "type": "workflow", "inputCount": 1, "mediaCount": 1},
+        ],
+        "edges": [{"source": "n1", "target": "n2"}],
+        "expect_first": ["run_node"],
+        # 用户没说「接着往下生成」：指定了 rerun 之外的模式才是问题
+        "args_contain": "rerun",
+        "forbid": ["add_node", "delete_node", "attach_media"],
+    },
+    {
+        # 2026-12-18 真实翻车：用户让断掉一条连线，agent 没有断线工具，
+        # 直接把整条上游节点删了。固化成用例：断线只许 disconnect_nodes
+        "name": "disconnect_edge",
+        "say": "把「素材」到「四视图」那条线断掉，我只要 K2 那张图当参考",
+        "nodes": [
+            {"id": "n1", "title": "素材", "type": "workflow", "mediaCount": 2},
+            {"id": "n2", "title": "K2参考图", "type": "workflow", "mediaCount": 1},
+            {"id": "n3", "title": "四视图", "type": "workflow", "inputCount": 3},
+        ],
+        "edges": [
+            {"source": "n1", "target": "n3"},
+            {"source": "n2", "target": "n3"},
+        ],
+        "expect_first": ["disconnect_nodes"],
+        "forbid": ["delete_node", "add_node", "attach_media"],
+    },
     # 技能用例示例：把 id 换成机器上真装了的技能再启用。
     # 期望是「先 load_skill 读规范，再 generate」，不许凭空写提示词。
     # {

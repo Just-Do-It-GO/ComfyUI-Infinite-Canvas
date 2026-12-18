@@ -131,6 +131,8 @@ route_messages = importlib.import_module("infcanvas.routes.agent.messages")
 route_chat = importlib.import_module("infcanvas.routes.agent.chat")
 route_state = importlib.import_module("infcanvas.routes.agent.state")
 agent_tools = importlib.import_module("infcanvas.core.agent.tools")
+# 工具白名单住在 specs 里，tools 包只负责转发分发逻辑
+specs_mod = importlib.import_module("infcanvas.core.agent.tools.specs")
 agent_tool_read = importlib.import_module("infcanvas.core.agent.tools.read")
 agent_tool_generate = importlib.import_module("infcanvas.core.agent.tools.generate")
 media = importlib.import_module("infcanvas.core.media")
@@ -265,6 +267,11 @@ class AgentToolTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         for expected in ("inspect", "generate", "show_asset", "view_asset", "delete_node"):
             self.assertIn(expected, names)
+        # 画布写的三个语义必须分开，别再让模型拿 attach_media 冒充「把图放到画布上」
+        for expected in ("add_image_node", "attach_media", "connect_nodes", "disconnect_nodes"):
+            self.assertIn(expected, names)
+            # 写类工具要经前端执行；漏登记的会变成「模型调了但没人做」
+            self.assertIn(expected, specs_mod.WRITE_TOOLS)
         narrowed = agent_tools.tool_specs({"inspect"})
         self.assertEqual([s["function"]["name"] for s in narrowed], ["inspect"])
 
@@ -330,6 +337,46 @@ class AgentToolTests(unittest.TestCase):
         )
         self.assertFalse(ok)
         self.assertIn("只能配一个目录", data["error"])
+
+    def test_results_note_pins_real_files(self):
+        """助手正文里的文件名可能是编的，_results_note 要把真实产物钉进历史"""
+        item = {
+            "role": "assistant",
+            "text": "已生成 ComfyUI_Qwen2.1_00020_.png",
+            "results": [
+                {
+                    "label": "Qwen_2.1",
+                    "refs": [
+                        {"name": "ComfyUI_Qwen2.1_00017_.png"},
+                        {"filename": "ComfyUI_Qwen2.1_00018_.png"},
+                        {"note": "没有文件名"},
+                    ],
+                    "texts": ["反推结果"],
+                }
+            ],
+        }
+        note = route_messages._results_note(item)
+        self.assertIn("以此为准", note)
+        self.assertIn("ComfyUI_Qwen2.1_00017_.png", note)
+        self.assertIn("ComfyUI_Qwen2.1_00018_.png", note)
+        self.assertIn("文本 1 段", note)
+        # 没有 results 的老消息不能凭空多出一段
+        self.assertEqual(route_messages._results_note({"role": "assistant", "text": "hi"}), "")
+
+    def test_write_signature_dedupes_retries(self):
+        """超时重试会重发同一个写操作：签名必须稳定，否则画布会被改两次"""
+        a = route_chat._write_signature("add_node", {"title": "四视图", "workflow": "Qwen_2.1"})
+        # 键顺序不同、参数值类型不同，都要算成同一个操作
+        b = route_chat._write_signature("add_node", {"workflow": "Qwen_2.1", "title": "四视图"})
+        self.assertEqual(a, b)
+        # 参数不同就是不同操作，不能误判成重复
+        c = route_chat._write_signature("add_node", {"title": "四视图", "workflow": "Krea2"})
+        self.assertNotEqual(a, c)
+        # 工具不同也不能合并
+        d = route_chat._write_signature("delete_node", {"title": "四视图", "workflow": "Qwen_2.1"})
+        self.assertNotEqual(a, d)
+        # 非 dict 参数不能炸
+        self.assertEqual(route_chat._write_signature("x", None), "")
 
     def test_clean_trace_and_note(self):
         trace = [
