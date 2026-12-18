@@ -355,8 +355,15 @@ function addResultToCanvas(res) {
     if (Object.keys(params).length) graph.writeParams?.(id, params);
   }
 
-  // 节点标题用工作流名（取素材时是「素材」），方便一眼看出这批文件是哪来的
-  const title = res.label || res.workflow;
+  // 节点标题：单个产物用资产名命名（去掉扩展名），如「ComfyUI_Krea2_00037_.png」
+  // → 「ComfyUI_Krea2_00037_」，一眼对上文件；多个产物时装不下，
+  // 退回工作流名 / 标签（取素材时是「素材」）
+  const refs = res.refs || [];
+  const assetName =
+    refs.length === 1
+      ? String(refs[0].name || refs[0].filename || "").replace(/\.[a-z0-9]+$/i, "").trim()
+      : "";
+  const title = assetName || res.label || res.workflow;
   if (title) graph.renameNode?.(id, title);
   return true;
 }
