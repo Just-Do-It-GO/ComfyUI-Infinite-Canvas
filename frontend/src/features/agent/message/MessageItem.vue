@@ -241,7 +241,7 @@
 <script setup>
 import { nextTick, watch } from "vue";
 import { toast } from "../../../shared/useToast.js";
-import { flushMessages, skillLabel, viewUrlOf } from "../useAgent.js";
+import { flushMessages, skillLabel, viewUrlOf, thumbUrlOf } from "../useAgent.js";
 import { openPreviewItems } from "../useAgentPreview.js";
 import { FILE_ASSET_DRAG_TYPE } from "../../../shared/assetDrag.js";
 import { setDragPreview } from "../../../shared/dragPreview.js";
@@ -288,6 +288,9 @@ function mediaItems(msg) {
       name: f.name || (f.ref && f.ref.filename) || "",
       kind: f.kind,
       url,
+      // 缩略图：有文件引用就走后端缩略图接口（视频取一帧当封面）。
+      // 不给 thumbUrl 的话，预览底部素材条会把视频原地址塞进 <img>，直接裂图
+      thumbUrl: f.ref && f.ref.filename ? thumbUrlOf(f.ref) : "",
       ref: f.ref || null,
     });
   }

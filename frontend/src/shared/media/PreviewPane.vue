@@ -114,7 +114,7 @@
         @click.stop="emit('select', i)"
       >
         <img
-          v-if="thumb.kind === 'image' || thumb.kind === 'video'"
+          v-if="(thumb.kind === 'image' || thumb.kind === 'video') && thumbSrc(thumb)"
           :src="thumbSrc(thumb)"
           alt=""
           draggable="false"
@@ -122,7 +122,9 @@
           decoding="async"
           @error="onThumbError(thumb)"
         />
-        <span v-else class="thumb-kind">音频</span>
+        <!-- 没有可用缩略图（视频拿不到封面 / 地址为空）时给个占位，
+             不能把视频原地址塞进 <img>——那会渲染成裂图 -->
+        <span v-else class="thumb-kind">{{ thumb.kind === 'video' ? '视频' : '音频' }}</span>
         <span v-if="thumb.kind === 'video'" class="thumb-badge">▶</span>
       </button>
     </div>
@@ -1151,6 +1153,14 @@ defineExpose({
 .preview-stage.has-strip {
   box-sizing: border-box;
   padding-bottom: 78px;
+}
+
+/* 全屏预览的视频：和缩略条同层绝对定位，舞台的 padding 管不到它。
+   竖屏视频顶满全屏高度时，浏览器原生控制条会贴到屏幕最底边，
+   和缩略条/系统手势区打架点不到。把视频往上提到缩略条上方，
+   控制条完整露出，和小面板的留底逻辑保持一致 */
+.preview-stage.is-fullscreen.has-strip video {
+  max-height: calc(100% - 114px);
 }
 
 .preview-stage img {

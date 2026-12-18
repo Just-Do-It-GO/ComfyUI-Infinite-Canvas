@@ -136,6 +136,7 @@
         draggable="true"
         :title="`${item.name}　点击全屏预览，拖到画布新建节点 / 拖到节点上追加素材`"
         @click="openPreview(res, ii)"
+        @dblclick="onItemDblClick($event, res, ii)"
         @keydown.enter.prevent="openPreview(res, ii)"
         @dragstart="onItemDragStart($event, res, ii)"
       >
@@ -146,16 +147,29 @@
           loading="lazy"
           draggable="false"
         />
-        <!-- 视频不自动播：一屏好几条时一起响太吵，给播放控件让用户自己点 -->
+        <!-- 视频不自动播，也不挂原生 controls：
+             原生 controls 会让浏览器在双击 / 右键时抢走全屏，而 dblclick 的
+             preventDefault 拦不住这条内置媒体行为。所以改用自定义播放按钮 +
+             pointer-events:none 的视频层，双击就稳稳走应用自己的全屏预览。 -->
         <video
           v-else-if="item.kind === 'video'"
           :src="item.url"
-          controls
+          class="ap-gen-video"
           playsinline
           preload="metadata"
           draggable="false"
-          @click.stop
         />
+        <button
+          v-if="item.kind === 'video'"
+          class="ap-gen-play"
+          type="button"
+          title="播放"
+          @click.stop="togglePlay($event)"
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M7 4.5v15l13-7.5z" fill="currentColor" />
+          </svg>
+        </button>
         <audio
           v-else-if="item.kind === 'audio'"
           :src="item.url"
@@ -309,6 +323,30 @@ function onItemDragStart(event, res, index) {
       ? item.thumbUrl || event.currentTarget
       : event.currentTarget;
   setDragPreview(event, [layer]);
+}
+
+// 双击产物时走应用自己的全屏预览，而不是让浏览器接管。
+function onItemDblClick(event, res, index) {
+  event.preventDefault();
+  event.stopPropagation();
+  openPreview(res, index);
+}
+
+// 视频播放按钮：只切播放 / 暂停，不再挂原生 controls（避免浏览器抢全屏）。
+// 直接通过事件目标定位所在格子里的 <video>，不用 src 匹配（currentSrc 是
+// 解析后的绝对地址，和 item.url 的相对路径对不上）。
+function togglePlay(event) {
+  const el = event.currentTarget?.closest?.('.ap-gen-item')?.querySelector('video');
+  if (!el) return;
+  if (el.paused) {
+    try {
+      el.play();
+    } catch {
+      // 浏览器策略拦截时保持暂停即可
+    }
+  } else {
+    el.pause();
+  }
 }
 
 // ---------------------------------------------------------------- 正文折叠
@@ -881,6 +919,50 @@ async function copyPromptOf(detail) {
 
 .ap-gen-item:active {
   cursor: grabbing;
+}
+
+/* 视频层：pointer-events:none，让点击/双击穿透到父格子（走应用预览），
+   彻底杜绝浏览器原生 controls 抢全屏。播放由右下角的小按钮接管。 */
+.ap-gen-item .ap-gen-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.ap-gen-item.is-video {
+  position: relative;
+}
+
+/* 播放按钮：右下角小圆钮，点它才播放；其余位置点击照旧走全屏预览 */
+.ap-gen-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0.9;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.ap-gen-play svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+}
+
+.ap-gen-play:hover {
+  opacity: 1;
+  transform: scale(1.1);
 }
 
 .ap-gen-item img,
