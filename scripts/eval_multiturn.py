@@ -88,6 +88,38 @@ class TurnState:
             title = args.get("title") or args.get("filename", "")
             self.nodes.append((title, ""))
             self.images.append(args.get("filename", ""))
+        elif name == "canvas_ops":
+            # 通用操作台：按 ops 数组还原「建了哪些节点、连了哪些线」。
+            # id 是模型自己起的引用名，node 操作时用 title 建、后续操作通过 id 引用
+            ids = {}
+            for op in args.get("ops") or []:
+                if not isinstance(op, dict):
+                    continue
+                kind = op.get("op")
+                if kind == "node":
+                    node_id = str(op.get("id") or "")
+                    title = str(op.get("title") or node_id)
+                    ids[node_id] = title
+                    self.nodes.append((title, str(op.get("workflow") or "")))
+                elif kind == "edge":
+                    src = ids.get(str(op.get("from") or ""), str(op.get("from") or ""))
+                    dst = ids.get(str(op.get("to") or ""), str(op.get("to") or ""))
+                    self.edges.append((src, dst))
+                elif kind == "prompt":
+                    target = ids.get(str(op.get("node") or ""), str(op.get("node") or ""))
+                    self.prompts[target] = str(op.get("text") or "")
+                elif kind == "run":
+                    target = ids.get(str(op.get("node") or ""), str(op.get("node") or ""))
+                    self.runs.append((target, "rerun"))
+                elif kind == "copy":
+                    src = str(op.get("node") or (op.get("nodes") or [""])[0] or "")
+                    suffix = str(op.get("titleFromSuffix") or "-副本")
+                    title = str(op.get("titleFrom") or f"{src}{suffix}")
+                    self.nodes.append((title, ""))
+                elif kind == "prompts":
+                    for name in op.get("nodes") or []:
+                        target = ids.get(str(name), str(name))
+                        self.prompts[target] = str(op.get("text") or "")
         elif name == "build_chain":
             # 一次建 N 段：这里要还原出「建了哪些节点、连了哪些线」，
             # 否则多轮断言会以为什么都没发生
@@ -252,7 +284,28 @@ def run_conversation(conn, case, build_body, call_upstream, max_rounds=6):
             if agent_tools.is_generate_tool(name) or agent_tools.is_show_tool(name):
                 ok, payload = True, f"已提交生成（工作流 {args.get('workflow', '')}）"
             elif agent_tools.is_write_tool(name):
-                ok, payload = True, _simulate_write(name, args)
+                # 模拟前端的前置校验：提示词没填就 run 会被拒绝。
+                # 不模拟这一步，评测会放过「空节点直接跑」这种真实翻车
+                if name == "run_node":
+                    title = str(args.get("nodeTitle") or "")
+                    prompt = str(state.prompts.get(title) or "").strip()
+                    node_workflow = next((wf for t, wf in state.nodes if t == title), "")
+                    if node_workflow and not prompt:
+                        # 真实前端会在这里拒绝；评测也要拒绝，否则会放过「空跑」
+                        ok, payload = False, {
+                            "error": f"「{title}」的提示词还是空的，先 set_prompt 填好再运行"
+                        }
+                    elif node_workflow and not any(
+                        src for src, dst in state.edges if dst == title
+                    ) and any(
+                        # 这个工作流节点没有任何上游，且画布上有图片节点 → 可能是漏连参考图
+                        wf == "" for _t, wf in state.nodes
+                    ):
+                        ok, payload = True, _simulate_write(name, args)
+                    else:
+                        ok, payload = True, _simulate_write(name, args)
+                else:
+                    ok, payload = True, _simulate_write(name, args)
             else:
                 ok, payload = False, {"error": "unknown"}
                 try:

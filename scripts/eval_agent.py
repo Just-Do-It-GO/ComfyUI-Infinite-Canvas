@@ -91,8 +91,10 @@ CASES = [
     {
         "name": "gen_direct",
         "say": "画一只猫",
-        # 要产物 → generate 一把出，不建节点
-        "expect_first": ["generate"],
+        # 要产物 → generate 一把出，不建节点。先 inspect 看一眼是合理的
+        "multiturn": True,
+        "max_rounds": 3,
+        "expect_names": ["generate"],
         "forbid": ["add_node", "connect_nodes", "set_param", "attach_media"],
     },
     {
@@ -161,6 +163,7 @@ CASES = [
         "multiturn": True,
         "max_rounds": 4,
         "expect_state": {"seed": "42"},
+        "expect_names": ["generate"],
         "forbid": ["add_node", "connect_nodes"],
     },
     {
@@ -241,11 +244,89 @@ CASES = [
             {"id": "n1", "title": "机器人四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
         ],
         "edges": [],
-        # 多轮：先 load_skill 读技能是合理的，关键是**最终**用的是 build_chain
+        # 多轮：关键是**最终用原子工具一次建完**（build_chain 或 canvas_ops 都算），
+        # 而不是手工 connect_nodes 一个个连
         "multiturn": True,
         "max_rounds": 6,
-        "expect_names": ["build_chain"],
+        "expect_any": [["build_chain"], ["canvas_ops"]],
         "forbid": ["connect_nodes"],
+    },
+    {
+        # 2026-12-19 真实翻车：用 k2 跑 3 个角色再各跑四视图，agent 把三个角色
+        # 连到同一个 Qwen 节点（image_list 会合成一张），6 个节点变成 4 个
+        "name": "parallel_chains",
+        # 画布上三个角色已经在（用例的 nodes 就是它们），所以只说「各跑四视图」
+        "say": "把画布上这三个角色各跑一张四视图，用 Qwen_2.1，提示词你按四视图规范写",
+        "nodes": [
+            {"id": "c1", "title": "Q版角色1", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "c2", "title": "Q版角色2", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "c3", "title": "Q版角色3", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 10,
+        # 用 canvas_ops 一次建三条平行链（build_parallel 已并入 canvas_ops）
+        "expect_names": ["canvas_ops"],
+        "forbid_args": [
+            {"tool": "connect_nodes", "contains": "Q版角色2"},
+        ],
+    },
+    {
+        # 最关键的一题：只说一句「跑 60 秒视频」，模型要自己判断
+        # 分段数（60÷10=6）、挂参考图、串续写，然后一次 canvas_ops 搭完
+        "name": "natural_60s_video",
+        "say": "用这个图帮我跑一段60秒的视频",
+        "nodes": [
+            {"id": "p1", "title": "人物原图", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 8,
+        # 不强制用哪个工具：build_chain / canvas_ops 都能表达这个结构。
+        # 真正要验的是**判断对不对**——6 段、参考图挂到每段、串续写
+        "expect_state": {
+            # 6 段 + 参考图连到每一段 + 段间串链（配置 6+5=11 条）
+            "min_edges": 11,
+            "min_nodes": 6,
+        },
+    },
+    {
+        # 2026-12-19 真实场景：用户说了三轮才被理解。
+        # 「用这两个图写两段视频 总时长20秒 打斗精彩」= 两人在同一场戏里
+        # → 每段挂全部角色图 + 段间续写，不是每人一条独立链
+        "name": "two_chars_one_fight",
+        "say": (
+            "用这两个图写两段视频 总时长20秒，0.2分辨率，ref模式，"
+            "视频要求：使用两个角色进行高燃的动态，打斗精彩，运镜丝滑，"
+            "技能效果爆棚，大制作的那种效果。都在画布上操作"
+        ),
+        "nodes": [
+            {"id": "v1", "title": "剑客四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
+            {"id": "v2", "title": "刀客四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 8,
+        # 两张图都要连到两段（4 条参考线）+ 段间续写（1 条）= 至少 5 条
+        "expect_state": {"min_edges": 5, "min_nodes": 2},
+        "forbid": ["generate"],
+    },
+    {
+        # 反向验证：用户要「合成一张」时，必须多源汇入同一个节点，不能拆成独立链
+        "name": "merge_into_one",
+        # 要说「在画布上」才是画布操作；只说「合成一张」时用 generate 更省事，
+        # 那是正确的选择，不算错
+        "say": "在画布上把这两个角色合成到同一张图里，让他们并肩站在森林里",
+        "nodes": [
+            {"id": "c1", "title": "角色1", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "c2", "title": "角色2", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 6,
+        # 必须建**一个**下游节点，且两个源都连进去（两个都连 = 至少 2 条入边）
+        "expect_state": {"min_edges": 2},
+        "forbid": ["generate"],
     },
     {
         # 「跑一下」不该在画布上派生多余节点
@@ -412,6 +493,26 @@ def judge_multiturn(case, state, final_text):
     """多轮用例：按最终画布状态判，不再只看第一轮"""
     problems = []
     expect = case.get("expect_state") or {}
+    used = [name for name, _a in state.calls]
+
+    # 多轮也要能要求「必须用到某个工具」：比如多源场景必须用 build_parallel
+    for name in case.get("expect_names") or []:
+        if name not in used:
+            problems.append(f"没有用到 {name}")
+    # expect_any：任意一组满足即通过（同一个结构可能有多个工具能表达）
+    groups = case.get("expect_any") or []
+    if groups and not any(all(n in used for n in group) for group in groups):
+        wanted = " 或 ".join("+".join(g) for g in groups)
+        problems.append(f"没有用到 {wanted}")
+
+    if case.get("expect_state", {}).get("min_nodes"):
+        want = case["expect_state"]["min_nodes"]
+        if len(state.nodes) < want:
+            problems.append(f"只建了 {len(state.nodes)} 个节点，至少要 {want} 个")
+    if case.get("expect_state", {}).get("min_edges"):
+        want = case["expect_state"]["min_edges"]
+        if len(state.edges) < want:
+            problems.append(f"只连了 {len(state.edges)} 条线，至少要 {want} 条")
 
     # 必须建出来的节点（按标题包含判断，容忍模型加了后缀）
     for want in expect.get("nodes") or []:

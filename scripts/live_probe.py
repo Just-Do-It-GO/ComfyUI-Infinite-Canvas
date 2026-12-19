@@ -140,6 +140,13 @@ def _simulate_frontend(canvas, command_id, name, args):
             for i in range(1, count):
                 edges.append({"source": titles[i - 1], "target": titles[i]})
         message = f"已建 {count} 段「{workflow}」：{'、'.join(titles)}"
+    elif name == "copy_node":
+        src = str(args.get("node") or "")
+        title = str(args.get("title") or (src + "-副本"))
+        nodes.append({"id": f"live-{len(nodes)}", "type": "workflow",
+                      "data": {"title": title, "workflow": "", "params": {},
+                               "mediaCount": 0, "inputCount": 0}})
+        message = f"已复制节点为「{title}」"
     elif name == "connect_nodes":
         edges.append({"source": str(args.get("from") or ""), "target": str(args.get("to") or "")})
         message = f"已连接「{args.get('from')}」→「{args.get('to')}」"

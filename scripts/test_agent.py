@@ -436,6 +436,22 @@ class AgentToolTests(unittest.TestCase):
         self.assertEqual(flat.get("value@147:132"), "5")
         self.assertEqual(flat.get("switch"), "True")
 
+    def test_canvas_ops_edges_inherit_media(self):
+        """canvas_ops 连线后必须调 inheritMedia。
+
+        真实翻车：3 个图片节点连到同一个下游，画布上有 3 条线，
+        但下游的 inputMedia 是空的（只显示了 1 张），跑起来拿不到参考图。
+        原因是 canvas_ops 只调了 addEdge，漏了 inheritMedia——
+        connect_nodes 是两步都做的。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        # canvas_ops 的 edge 分支里两者都要有
+        start = src.index('case "canvas_ops"')
+        end = src.index('case "build_chain"')
+        block = src[start:end]
+        self.assertIn("graph.addEdge(", block)
+        self.assertIn("graph.inheritMedia", block, "canvas_ops 连线没继承素材")
+
     def test_tool_specs_follow_dsh_principles(self):
         """工具描述要短、规则放在参数上（DSH 的 tool-design 原则）"""
         specs = {row["function"]["name"]: row["function"] for row in specs_mod.TOOL_SPECS}
@@ -1013,7 +1029,10 @@ class SessionTests(unittest.TestCase):
         saved = agent_sessions._load_session(self.sid)
         entry = saved["messages"][0]
         self.assertNotIn("uid", entry)
-        self.assertEqual(entry["trace"][0]["args"], {"workflow": "W"})
+        # 结构化参数（canvas_ops 的 ops、generate 的 params）要压成 JSON 保留下来：
+        # 以前直接丢掉，轨迹里看不到模型提交了什么，排障完全瞎
+        self.assertEqual(entry["trace"][0]["args"]["workflow"], "W")
+        self.assertIn('"x": 1', entry["trace"][0]["args"]["nested"])
         # 任务 id 要真的存进会话文件：刷新后补产物全靠它
         self.assertEqual(entry["trace"][0]["promptId"], "pid-1")
         self.assertEqual(saved["revision"], 1)
