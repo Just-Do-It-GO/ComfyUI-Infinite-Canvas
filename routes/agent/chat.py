@@ -646,6 +646,8 @@ async def agent_chat(request):
     write_done = {}
     # 本次对话已记下的长期指令原文：用于「同一件事换个说法」的判重
     instruction_done = {}
+    # 本轮是否已经提交过长期指令确认：同一轮只问一次
+    instruction_asked = False
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             rounds = max(1, min(int(cfg.get("tool_rounds") or _agent_tools.MAX_TOOL_ROUNDS), 50))
@@ -1228,6 +1230,15 @@ async def agent_chat(request):
                                 done_before = {
                                     "message": f"「{prev}」已经记过了，没有重复添加"
                                 }
+                            # 兜底：不看上一次有没有成功。同一轮里已经发过一次 remember_instruction，
+                            # 再来一次就不再弹卡——用户已经确认过（或明确忽略过）了，
+                            # 再弹一张一模一样的卡只会让人以为要连着点两次
+                            # （真实翻车：两张卡内容完全相同，用户不知道要点几下）
+                            elif instruction_asked:
+                                done_before = {
+                                    "message": "这一轮已经提交过长期指令了，不重复弹确认。"
+                                    "如果用户想要的是另一条规则，等这轮结束再说一次。"
+                                }
                         if done_before is not None:
                             result = done_before
                             await resp.write(
@@ -1264,6 +1275,8 @@ async def agent_chat(request):
                             # 回传的结果会因为找不到 future 被丢掉
                             _wait_tool_result(pending_key)
                             mine.add(pending_key)
+                            if name == "remember_instruction":
+                                instruction_asked = True
                             # 过程流里先占一条「正在…」：等用户点确认的这段时间
                             # 界面上要能看到它在等什么，而不是一片空白
                             await resp.write(
@@ -1288,8 +1301,10 @@ async def agent_chat(request):
                             info_done = result if isinstance(result, dict) else {}
                             if sig and not (info_done.get("error") or info_done.get("dismissed")):
                                 write_done[sig] = info_done
-                                if name == "remember_instruction":
-                                    instruction_done["text"] = str(args.get("instruction") or "")
+                            # 长期指令不论成功 / 失败 / 被忽略都记下原文：
+                            # 用户已经做过决定，同一轮不该再问第二遍
+                            if name == "remember_instruction":
+                                instruction_done["text"] = str(args.get("instruction") or "")
                             # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
                             info = result if isinstance(result, dict) else {}
                             write_ok = not (info.get("error") or info.get("dismissed"))

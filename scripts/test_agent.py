@@ -609,6 +609,20 @@ class AgentToolTests(unittest.TestCase):
         self.assertIn("摘要", block)
         self.assertIn("提示词库", block)
 
+    def test_instruction_asked_once_per_turn(self):
+        """同一轮里 remember_instruction 被调两次时，不能弹两张确认卡。
+
+        真实翻车：模型一次调用发了两条一模一样的指令，前端弹了两张内容相同的卡，
+        用户不知道要点几下；点一张忽略另一张，长期指令里就留了半条。
+        """
+        src = open(os.path.join(ROOT, "routes/agent/chat.py"), encoding="utf-8").read()
+        # 本轮标记 + 兜底判重都要在
+        self.assertIn("instruction_asked = False", src)
+        self.assertIn("instruction_asked = True", src)
+        self.assertIn("elif instruction_asked:", src)
+        # 用户忽略过也要记下原文：同一轮不该再问
+        self.assertIn('instruction_done["text"] = str(args.get("instruction") or "")', src)
+
     def test_same_instruction_detected(self):
         """模型常把一条长期指令拆两次发，要判成同一件事。
 
