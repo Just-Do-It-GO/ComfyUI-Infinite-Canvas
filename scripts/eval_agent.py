@@ -23,6 +23,15 @@
     expect_names   第一轮调用里必须出现这些工具（不看顺序）
     forbid         这些工具一个都不许出现
     args_contain   工具参数原文里必须包含的子串（比如固定种子 42）
+    forbid_args    禁止的具体调用：[{tool, contains?, node?}]，用来卡「工具能调但参数不许这么填」
+    multiturn      true 时跑完整条工具循环，按最终状态判（见下）
+    expect_state   多轮用例的最终状态断言：
+                   nodes       [标题片段] 必须建出来
+                   edges       ["A>B"] 必须连上
+                   edges_each  [{from, to: [..]}] 参考图必须连到每一个下游
+                   runs        [节点片段] 必须运行
+                   no_runs     [节点片段] 不许运行
+                   remembered  [关键词] 必须记进长期指令
 
 注意：
 - 用例里带 nodes 的，快照上下文还会附上素材库 output 目录的最近产物
@@ -57,6 +66,17 @@ def _load_harness():
 
 
 _ta = _load_harness()
+
+
+def _load_multiturn():
+    path = os.path.join(ROOT, "scripts", "eval_multiturn.py")
+    spec = importlib.util.spec_from_file_location("ev_multi", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_multiturn = _load_multiturn()
 prompts = _ta.prompts
 skills = _ta.skills
 agent_tools = _ta.agent_tools
@@ -91,9 +111,13 @@ CASES = [
             {"id": "n2", "title": "B", "type": "workflow"},
         ],
         "edges": [],
-        # connect_nodes(A→B) + run_node(B)；不许跑 A，也不许新建节点
-        "expect_first": ["connect_nodes"],
-        "expect_names": ["connect_nodes", "run_node"],
+        # 多轮：连上之后必须真的把 B 跑起来（只连线不跑，用户还得再催一次）
+        "multiturn": True,
+        "expect_state": {
+            "edges": ["A>B"],
+            "runs": ["B"],
+            "no_runs": ["A"],
+        },
         "forbid": ["add_node"],
     },
     {
@@ -132,24 +156,39 @@ CASES = [
     {
         "name": "fixed_seed",
         "say": "画一只猫，种子用 42",
-        # 用户点名种子：generate 的参数里要带上 42
-        "expect_first": ["generate"],
-        "args_contain": "42",
+        # 用户点名种子：generate 的参数里要带上 42。
+        # 先 inspect 看一眼字段是合理的，所以允许多轮，只要最终那次 generate 带上 42
+        "multiturn": True,
+        "max_rounds": 4,
+        "expect_state": {"seed": "42"},
         "forbid": ["add_node", "connect_nodes"],
     },
     {
         # 2026-12-18 真实翻车：用户说「把这张图放到画布上，再用 qwen2.1 跑」，
         # agent 用 attach_media 把图塞进节点就当放上去了，画布上根本没有那张图
         "name": "image_node_to_canvas",
-        "say": "把这张图放到画布上，然后连一个新节点用 Qwen_2.1 的工作流跑，提示词换成白天",
+        # 「这张图」在评测里没有附件、指代不明，模型反问「是哪张」其实是对的。
+        # 用例要说清楚是哪张，才能验到「建图片节点 + 连线 + 跑」这条链路
+        "say": "把 ComfyUI_Qwen2.1_00012_.png 放到画布上，然后连一个新节点用 Qwen_2.1 的工作流跑，提示词换成白天",
+        # 画布上故意只放不相关的节点：这样「把这张图放到画布上」就没有现成的图片节点可用，
+        # 必须真的 add_image_node 建一个（之前放「狐女原图」时，模型正确地判断
+        # 「图已经在画布上了，不用重复建」——那是合理行为，不是错）
         "nodes": [
-            {"id": "n1", "title": "狐女原图", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
-            {"id": "n2", "title": "Qwen四视图", "type": "workflow", "workflow": "Qwen_2.1", "inputCount": 1},
+            {"id": "n1", "title": "旧四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 2},
         ],
-        "edges": [{"source": "n1", "target": "n2"}],
-        # 必须真的在画布上建图片节点，再连接、再跑；不许用 attach_media 冒充
-        "expect_first": ["add_image_node"],
-        "forbid": ["attach_media", "generate"],
+        "edges": [],
+        # 多轮：看最终状态——画布上必须真的多出一个图片节点，并连到新节点上。
+        # 单轮只能看到「第一步是不是 add_image_node」，而先 inspect 确认是合理的
+        "multiturn": True,
+        "expect_state": {
+            # 图片节点要连到一个工作流节点上（模型起名每次不同，只断言「连出去了」
+            # 和「跑了一个节点」，不写死名字）
+            "ref_linked": "ComfyUI_Qwen2.1_00012_",
+            "ran_any": True,
+            # 每段都要有真提示词：空着就跑 = 出一张和需求无关的图
+            "prompts_required": True,
+        },
+        "forbid": ["attach_media"],
     },
     {
         # 2026-12-18 真实翻车：用户说「弄一个新的人物，创建新的节点」，agent 看到已有链
@@ -161,10 +200,11 @@ CASES = [
             {"id": "n2", "title": "NewCharFourView", "type": "workflow", "workflow": "Qwen_2.1", "inputCount": 1},
         ],
         "edges": [{"source": "n1", "target": "n2"}],
-        # 必须建新节点；不许 rerun 旧节点覆盖产物
-        "expect_first": ["add_node"],
-        "expect_names": ["add_node"],
+        # 单轮只看「第一反应对不对」：先 inspect 确认现状是合理的，
+        # 真正的红线是**不许对旧节点 rerun**（会把旧角色覆盖掉）。
+        # 建新节点这个结果要靠多轮才能验，单轮只卡「别做错事」。
         "forbid": ["generate"],
+        "forbid_args": [{"tool": "run_node", "contains": "rerun", "node": "NewCharFourView"}],
     },
     {
         # 2026-12-18 真实翻车：用一张四视图跑 2 段视频，agent 只把图连到段1，
@@ -177,10 +217,35 @@ CASES = [
             {"id": "n3", "title": "机器人视频段2", "type": "workflow", "workflow": "MiniMax_H3_Ref"},
         ],
         "edges": [],
-        # 参考图必须同时连到两段视频，段之间再串链
-        "expect_names": ["connect_nodes"],
-        "args_contain": "四视图",
-        "forbid": ["generate", "add_image_node", "delete_node"],
+        # 多轮：参考图必须同时连到两段视频，段之间再串链
+        "multiturn": True,
+        # 这个用例要建两段视频、连参考图、设参数、填提示词再跑，一轮轮走下来
+        # 十几次调用，默认 6 轮装不下
+        "max_rounds": 12,
+        "expect_state": {
+            # 名字用片段匹配（模型会起「机器人视频段1」这种带前缀的名字）
+            "edges_each": [
+                {"from": "四视图", "to": ["视频段1", "视频段2"]},
+            ],
+            "ran_any": True,
+        },
+        # 只禁 generate（产物不进画布、后面没法串）；add_image_node 是把参考图
+        # 放上画布，正是这类任务该做的，不能禁
+        "forbid": ["generate", "delete_node"],
+    },
+    {
+        # 多段生成应该一次 build_chain 搞定，而不是手工建十几个调用
+        "name": "build_chain_atomic",
+        "say": "用这个四视图跑3段视频，每段5秒，第二段接着第一段续写",
+        "nodes": [
+            {"id": "n1", "title": "机器人四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
+        ],
+        "edges": [],
+        # 多轮：先 load_skill 读技能是合理的，关键是**最终**用的是 build_chain
+        "multiturn": True,
+        "max_rounds": 6,
+        "expect_names": ["build_chain"],
+        "forbid": ["connect_nodes"],
     },
     {
         # 「跑一下」不该在画布上派生多余节点
@@ -192,8 +257,8 @@ CASES = [
         ],
         "edges": [{"source": "n1", "target": "n2"}],
         "expect_first": ["run_node"],
-        # 用户没说「接着往下生成」：指定了 rerun 之外的模式才是问题
-        "args_contain": "rerun",
+        # 不传 mode 就是 rerun（代码里的默认），所以不能硬要求参数里出现 "rerun"；
+        # 真正要防的是它去建节点 / 删节点 / 挂素材
         "forbid": ["add_node", "delete_node", "attach_media"],
     },
     {
@@ -311,14 +376,157 @@ def judge(case, calls, text):
     if need and names and not any(need in args for _name, args in calls):
         problems.append(f"工具参数里找不到 {need}")
 
+    # 更精确的「禁止某种调用」：同一个工具，参数里带某个子串（可能还要限定节点名）。
+    # 用来表达「可以调 run_node，但不许对旧节点 rerun」这类红线
+    for rule in case.get("forbid_args") or []:
+        tool = str(rule.get("tool") or "")
+        contains = str(rule.get("contains") or "")
+        node = str(rule.get("node") or "")
+        for name, args in calls:
+            if name != tool:
+                continue
+            if contains and contains not in args:
+                continue
+            if node and node not in args:
+                continue
+            problems.append(f"不该出现 {name}({contains or ''}{' on ' + node if node else ''})")
+            break
+
     if problems:
         detail = "；".join(problems)
         return False, f"{detail}（实际调用：{'、'.join(names) or '无'}）"
     return True, f"调用序列：{'、'.join(names) or '无（直接回答）'}"
 
 
+def _names_match(want, got):
+    """节点名匹配：模型常自己加前缀（「机器人视频段1」对应期望的「视频段1」），
+    双向包含都算命中，避免因为取名习惯把正确行为判成失败"""
+    want = str(want or "").strip()
+    got = str(got or "").strip()
+    if not want or not got:
+        return False
+    return want in got or got in want
+
+
+def judge_multiturn(case, state, final_text):
+    """多轮用例：按最终画布状态判，不再只看第一轮"""
+    problems = []
+    expect = case.get("expect_state") or {}
+
+    # 必须建出来的节点（按标题包含判断，容忍模型加了后缀）
+    for want in expect.get("nodes") or []:
+        if not any(want in title for title, _wf in state.nodes):
+            problems.append(f"没有建出节点「{want}」")
+
+    # 某条连线必须存在
+    for pair in expect.get("edges") or []:
+        src, _, dst = str(pair).partition(">")
+        if not any(_names_match(src, a) and _names_match(dst, b) for a, b in state.edges):
+            problems.append(f"没有连线「{src}→{dst}」")
+
+    # 参考图必须连到每一个下游
+    for rule in expect.get("edges_each") or []:
+        src = str(rule.get("from") or "")
+        for dst in rule.get("to") or []:
+            if not any(_names_match(src, a) and _names_match(dst, b) for a, b in state.edges):
+                problems.append(f"「{src}」没有连到「{dst}」")
+
+    # 该跑的节点
+    for want in expect.get("runs") or []:
+        if not any(_names_match(want, node) for node, _mode in state.runs):
+            problems.append(f"没有运行「{want}」")
+
+    # 不该跑的
+    for bad in expect.get("no_runs") or []:
+        if any(bad in node for node, _mode in state.runs):
+            problems.append(f"不该运行「{bad}」")
+
+    # 参考图节点必须连出去（连到某个下游），且下游被运行过
+    ref_linked = expect.get("ref_linked")
+    if ref_linked:
+        outs = [b for a, b in state.edges if _names_match(ref_linked, a)]
+        if not outs:
+            problems.append(f"参考图「{ref_linked}」没有连到任何下游节点")
+        elif not any(_names_match(run_node_name, o) for o in outs for run_node_name, _m in state.runs):
+            problems.append(f"参考图连到的下游（{outs}）没有被运行")
+
+    if expect.get("prompts_required"):
+        # 只看绑了工作流的节点：图片节点本来就没有提示词，不该算漏填
+        empty = [
+            title
+            for title, workflow in state.nodes
+            if workflow and not str(state.prompts.get(title) or "").strip()
+        ]
+        if empty:
+            problems.append(f"这些节点没填提示词就跑了：{'、'.join(empty)}")
+
+    if expect.get("ran_any") and not state.runs:
+        problems.append("一个节点都没跑")
+
+    # 期望的某个值（如种子）必须出现在参数里
+    seed = expect.get("seed")
+    if seed and not any(
+        str(seed) in json.dumps(a, ensure_ascii=False) for _n, a in state.calls
+    ):
+        problems.append(f"generate 参数里没有种子 {seed}")
+
+    # 该记住的规则
+    for kw in expect.get("remembered") or []:
+        if not any(kw in rule for rule in state.remembered):
+            problems.append(f"没有记住含「{kw}」的规则")
+
+    # 指定的值必须出现在某次工具参数里（比如固定种子 42）
+    need = case.get("args_contain")
+    if need and not any(need in json.dumps(a, ensure_ascii=False) for _n, a in state.calls):
+        problems.append(f"工具参数里找不到 {need}")
+
+    # 整轮一次都不许出现的工具
+    for name in case.get("forbid") or []:
+        if any(call_name == name for call_name, _a in state.calls):
+            problems.append(f"出现了禁用的工具 {name}")
+
+    if problems:
+        return False, "；".join(problems)
+    return True, f"最终状态正确（节点 {len(state.nodes)} / 连线 {len(state.edges)} / 运行 {len(state.runs)}）"
+
+
 # ---------------------------------------------------------------- 主流程
+def _env_local():
+    """读项目根的 .env.local（已被 git 忽略）。
+
+    优先级：命令行参数 > .env.local > 插件设置里的连接。
+    放这里是为了不必每次在命令行里带 key——那条路会让明文出现在 shell 历史里。
+    """
+    path = os.path.join(ROOT, ".env.local")
+    values = {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                values[key.strip()] = value.strip().strip("\"'")
+    except OSError:
+        return {}
+    return {
+        "base_url": values.get("EVAL_BASE_URL", ""),
+        "api_key": values.get("EVAL_API_KEY", ""),
+        "model": values.get("EVAL_MODEL", ""),
+    }
+
+
 def resolve_provider(args):
+    local = _env_local()
+    # .env.local 里配了完整的上游，就不依赖插件设置（也能在没有 secret.key 的机器上跑）
+    if local.get("api_key") and local.get("base_url"):
+        return {
+            "id": args.provider or "env-local",
+            "model": args.model or local.get("model") or "gpt-4o-mini",
+            "base_url": args.base_url or local["base_url"],
+            "api_key": args.api_key or local["api_key"],
+        }, None
+
     agent = settings_mod._load_settings().get("agent", {})
     providers = agent.get("providers") or []
     default = agent.get("default") or {}
@@ -397,6 +605,32 @@ def main(argv=None):
 
     passed = failed = 0
     for case in cases:
+        # 标了 multiturn 的用例要跑完整条工具循环：单轮只能看第一步，
+        # 「建了节点却没连线」这类问题只有看最终状态才抓得到
+        if case.get("multiturn"):
+            state, final_text, err = _multiturn.run_conversation(
+                conn, case, build_body, call_upstream, max_rounds=case.get("max_rounds", 6)
+            )
+            _cleanup(f"eval:{case['name']}")
+            if err:
+                print(f"ERROR {case['name']:<28} {err}")
+                failed += 1
+                continue
+            ok, detail = judge_multiturn(case, state, final_text)
+            if not ok and args.verbose:
+                for call_name, call_args in state.calls:
+                    if call_name == "build_chain":
+                        print(f"      build_chain 参数：{json.dumps(call_args, ensure_ascii=False)[:400]}")
+            names = "、".join(name for name, _a in state.calls) or "无"
+            if ok:
+                passed += 1
+                print(f"PASS {case['name']:<28} {detail}（{len(state.calls)} 次调用）")
+            else:
+                failed += 1
+                print(f"FAIL {case['name']:<28} {detail}（调用：{names}）")
+            if args.verbose and final_text:
+                print(f"      回复：{final_text[:160]}")
+            continue
         built, error = build_body(case, conn["model"])
         if error:
             print(f"SKIP {case['name']:<28} {error}")

@@ -130,9 +130,11 @@ route_sessions = importlib.import_module("infcanvas.routes.agent.sessions")
 route_messages = importlib.import_module("infcanvas.routes.agent.messages")
 route_chat = importlib.import_module("infcanvas.routes.agent.chat")
 route_state = importlib.import_module("infcanvas.routes.agent.state")
+route_snapshot = importlib.import_module("infcanvas.routes.agent.snapshot")
 agent_tools = importlib.import_module("infcanvas.core.agent.tools")
 # 工具白名单住在 specs 里，tools 包只负责转发分发逻辑
 specs_mod = importlib.import_module("infcanvas.core.agent.tools.specs")
+instructions_mod = importlib.import_module("infcanvas.core.agent.instructions")
 agent_tool_read = importlib.import_module("infcanvas.core.agent.tools.read")
 agent_tool_generate = importlib.import_module("infcanvas.core.agent.tools.generate")
 media = importlib.import_module("infcanvas.core.media")
@@ -362,6 +364,234 @@ class AgentToolTests(unittest.TestCase):
         self.assertIn("文本 1 段", note)
         # 没有 results 的老消息不能凭空多出一段
         self.assertEqual(route_messages._results_note({"role": "assistant", "text": "hi"}), "")
+
+    def test_instructions_block_is_pinned(self):
+        """长期指令挂在 system 里，不参与历史压缩"""
+        block = route_messages._instructions_block("跑四视图用提示词库")
+        self.assertIn("长期指令", block)
+        self.assertIn("跑四视图用提示词库", block)
+        # 空白不产生空区块（否则每轮 system 都多一截无意义文本）
+        self.assertEqual(route_messages._instructions_block("   "), "")
+        self.assertEqual(route_messages._instructions_block(None), "")
+
+    def test_instruction_echo_is_dropped(self):
+        """用户改了指令后，历史里模型复述的旧版本必须抹掉，否则会和新版本打架"""
+        # 典型复述：带编号列清单
+        echo = (
+            "你目前的长期指令有 2 条，每次对话我都会自动遵守：\n"
+            "1. 以后跑图默认使用 Qwen_2.1 工作流\n"
+            "2. 以后跑四视图时一律使用提示词库里的「四视图」全文"
+        )
+        out = route_messages._drop_instruction_echo(echo)
+        self.assertNotIn("Qwen_2.1", out)
+        self.assertIn("已过期", out)
+
+        # 简短回答也算复述
+        short = "你目前的长期指令只有一条：以后跑图默认用 Qwen_2.1"
+        self.assertNotIn("Qwen_2.1", route_messages._drop_instruction_echo(short))
+
+        # 正常回复里顺带提一句，不能被误删（那是在汇报工作，不是复述清单）
+        normal = (
+            "已经把图跑完了，产物在对话里。这次按你之前交代的偏好用了 3:2。"
+            + "内容细节就这些。" * 10
+        )
+        self.assertEqual(route_messages._drop_instruction_echo(normal), normal)
+
+        # 完全无关的消息原样返回
+        self.assertEqual(route_messages._drop_instruction_echo("画好了"), "画好了")
+        self.assertEqual(route_messages._drop_instruction_echo(""), "")
+
+    def test_user_rule_statement_is_neutralized(self):
+        """用户消息里的旧长期规则会过期：规则句换掉，其余内容保留"""
+        f = route_messages._drop_user_rule_statement
+        # 纯规则消息：整条变成指路牌
+        pure = f("以后跑图默认用 Qwen_2.1 工作流")
+        self.assertIn("用户长期指令", pure)
+        self.assertNotIn("Qwen_2.1", pure)
+        # 混合消息：操作指令留着，只把规则句换掉
+        mixed = f("把这个图放到画布上\n以后跑四视图一律用提示词库里的那条")
+        self.assertIn("把这个图放到画布上", mixed)
+        self.assertNotIn("提示词库里的那条", mixed)
+        # 一次性的正常请求不能动
+        normal = "把这个图放到画布上，然后连一个新节点用 Qwen_2.1 跑"
+        self.assertEqual(f(normal), normal)
+        self.assertEqual(f("这次用 9:16 比例"), "这次用 9:16 比例")
+
+    def test_snapshot_keeps_node_params(self):
+        """快照必须带上节点参数。
+
+        真实翻车：save_canvas_snapshot 只保留「值不是 dict」的键，
+        而 params 是两层结构，结果全被过滤成 {}——agent 每轮都看到空参数，
+        于是反复重填用户已经填好的提示词，四轮都没发现是自己看错了。
+        """
+        raw = {
+            "324": {"value": "一段很长的提示词正文，用来确认没被丢掉"},
+            "147:132": {"value": 5},
+            "334:333": {"switch": True},
+        }
+        flat = route_snapshot._flatten_params(raw)
+        self.assertTrue(flat, "参数全被过滤空了")
+        self.assertIn("一段很长的提示词", flat["value"])
+        # 同 key 的两个字段都要保留（H3 的 value 既是提示词又是时长）
+        self.assertEqual(flat.get("value@147:132"), "5")
+        self.assertEqual(flat.get("switch"), "True")
+
+    def test_tool_specs_follow_dsh_principles(self):
+        """工具描述要短、规则放在参数上（DSH 的 tool-design 原则）"""
+        specs = {row["function"]["name"]: row["function"] for row in specs_mod.TOOL_SPECS}
+
+        # 1) 原子工具存在且注册成写类 + 自动执行
+        self.assertIn("build_chain", specs)
+        self.assertIn("build_chain", specs_mod.WRITE_TOOLS)
+        self.assertIn("build_chain", specs_mod.AUTO_TOOLS)
+        bc = specs["build_chain"]["parameters"]
+        for key in ("workflow", "count", "prompts", "refs", "params", "chain", "run"):
+            self.assertIn(key, bc["properties"])
+
+        # 2) set_param 的 field 必须把「用 label 不用 key」写在参数上
+        field_desc = specs["set_param"]["parameters"]["properties"]["field"]["description"]
+        self.assertIn("label", field_desc)
+        self.assertIn("重名", field_desc)
+
+        # 3) 冗长的规则不该堆在工具描述里（run_node 曾 729 字）
+        for name in ("run_node", "connect_nodes", "set_param"):
+            total = len(specs[name]["description"]) + len(
+                json.dumps(specs[name]["parameters"], ensure_ascii=False)
+            )
+            self.assertLess(total, 700, f"{name} 描述太长：{total}")
+
+    def test_wrong_image_field_is_rejected_before_running(self):
+        """模型把图片字段名猜成 image 时，提交前就要拦住。
+
+        真实翻车：跑四视图时猜了 `image`，字段不存在被静默忽略 →
+        退化成纯文生图跑出一张无关的图，用户白等几十秒，agent 事后才发现。
+        """
+        from infcanvas.core.agent.tools.generate import _looks_like_image_field
+
+        for key in ("image", "image_path", "images", "reference_image", "img"):
+            self.assertTrue(_looks_like_image_field(key), key)
+        # 普通字段不能被误判成图片字段（否则会挡住正常设置）
+        for key in ("prompt", "seed", "aspect_ratio", "wh_ratio", "steps"):
+            self.assertFalse(_looks_like_image_field(key), key)
+
+    def test_builtin_skills_hidden_from_users(self):
+        """内置技能只给模型看：不出现在技能面板，也不能被改名/删掉"""
+        # 模型侧（全量）能看到
+        both = {item["id"] for item in skills.list_skills()}
+        self.assertIn("canvas-edit", both)
+        # 前端侧看不到
+        user_only = {item["id"] for item in skills.list_skills(include_builtin=False)}
+        self.assertNotIn("canvas-edit", user_only)
+        self.assertNotIn("multi-segment", user_only)
+        # 模型仍能 load 到它们
+        self.assertIsNotNone(skills.get_skill("canvas-edit"))
+        # 管理操作不认内置技能
+        self.assertIsNone(skills.get_skill("canvas-edit", include_builtin=False))
+        ok, info = skills.update_skill("canvas-edit", name="改个名")
+        self.assertFalse(ok)
+        self.assertIn("内置", info.get("error", ""))
+
+    def test_builtin_skills_are_listed_and_loadable(self):
+        """内置技能要能被列出来、被 load_skill 读到，否则 prompt 里的指路就是死链"""
+        items = {item["id"]: item for item in skills.list_skills()}
+        for sid in ("canvas-edit", "multi-segment", "prompt-library"):
+            self.assertIn(sid, items, f"内置技能 {sid} 没被列出来")
+            skill = skills.get_skill(sid)
+            self.assertIsNotNone(skill, f"get_skill 读不到 {sid}")
+            self.assertGreater(len(skill["body"]), 200)
+            # 清单里也要出现，模型才知道有这个技能
+            self.assertIn(sid, skills.build_system("C", "P", []))
+
+        # 用户目录里的同名技能优先（可覆盖内置）
+        self.assertIsNotNone(skills.get_skill("canvas-edit"))
+
+    def test_snapshot_detail_follows_topic(self):
+        """用户这句话跟画布无关时，只给一句总数；相关才展开完整快照"""
+        nodes = [
+            {"id": f"n{i}", "title": f"节点{i}", "type": "workflow", "workflow": "Qwen_2.1",
+             "mediaCount": 1, "inputCount": 1}
+            for i in range(5)
+        ]
+        route_state._snapshot_of("snap-test")["data"] = {
+            "nodes": nodes,
+            "edges": [{"source": "n0", "target": "n1"}],
+        }
+        full = route_messages._canvas_context("snap-test", detailed=True)
+        lite = route_messages._canvas_context("snap-test", detailed=False)
+        # 精简版不能列节点名：列了模型就会去复述画布
+        self.assertNotIn("节点0", lite)
+        self.assertIn("5 个节点", lite)
+        self.assertLess(len(lite), len(full) / 3)
+        # 完整版要保留名单，用户点名时能对上
+        self.assertIn("节点0", full)
+
+    def test_full_snapshot_only_for_canvas_topics(self):
+        """判断依据是本轮提问，闲聊 / 交代规则都不该展开画布"""
+        f = route_messages._needs_full_snapshot
+        for text in ("画布上有哪些节点", "把这个图放到画布上", "第3张发我", "把 A 连给 B"):
+            self.assertTrue(f(text), text)
+        for text in ("你好", "以后改图都用 qwen2.1 的工作流", "记一下记忆", "你能做什么"):
+            self.assertFalse(f(text), text)
+
+    def test_rule_ask_must_call_remember(self):
+        """用户交代规则、或明说「记一下」时，这轮必须真的调 remember_instruction"""
+        f = route_chat._rule_ask_needs_remember
+        def ask(text):
+            return [{"role": "user", "content": text}]
+        # 行为流程类的规则也算（真实翻车：用户说「以后改图前先确认是哪张图」没被记）
+        self.assertTrue(f("随便回了", ask("以后你改图之前明确一下我要改的是什么图，你在调用工作流")))
+        # 只说「记一下」也要记
+        self.assertTrue(f("随便回了", ask("记成长期记忆")))
+        self.assertTrue(f("随便回了", ask("记一下")))
+        # 普通操作 / 寒暄不触发
+        self.assertFalse(f("随便回了", ask("把这个图放到画布上")))
+        self.assertFalse(f("随便回了", ask("跑一张图给我")))
+        self.assertFalse(f("随便回了", ask("你好")))
+
+    def test_rule_from_context(self):
+        """用户只说「记一下」时，要回看前几条消息把规则原文捞出来"""
+        msgs = [
+            {"role": "user", "content": "你好"},
+            {"role": "user", "content": "以后你改图之前明确一下我要改的是什么图"},
+            {"role": "assistant", "content": "好的"},
+            {"role": "user", "content": "记成长期记忆"},
+        ]
+        picked = route_chat._rule_from_context(msgs)
+        self.assertIn("改图之前明确", picked)
+        # 上下文里没有规则就返回空，不瞎猜
+        self.assertEqual(route_chat._rule_from_context([{"role": "user", "content": "记一下"}]), "")
+
+    def test_rule_ask_answered_with_canvas_echo_is_caught(self):
+        """让记规则却复述画布 → 判为答非所问，触发纠正"""
+        f = route_chat._answer_misses_the_ask
+        ask = [{"role": "user", "content": "以后改图都用qwen2.1的工作流"}]
+        self.assertTrue(f("画布状态已收到，当前是这样：5 个节点、2 条连线，已同步。", ask))
+        # 真回应了就不算跑偏
+        self.assertFalse(f("已经用 remember_instruction 把这条记下来了", ask))
+        # 别的提问类型不套这条规则
+        self.assertFalse(f("画布状态已同步：5 个节点", [{"role": "user", "content": "跑一张图给我"}]))
+
+    def test_default_image_workflow_from_instructions(self):
+        """「以后跑图默认用 XX」要能被代码解析出来，供 generate / add_node 兜底"""
+        ins = instructions_mod
+        self.assertEqual(ins.default_image_workflow("以后跑图默认使用 Qwen_2.1 工作流"), "Qwen_2.1")
+        self.assertEqual(ins.default_image_workflow("以后跑图统一用 Krea2 来跑"), "Krea2")
+        self.assertEqual(ins.default_image_workflow("出图默认走 Krea2"), "Krea2")
+        # 视频规则不能串到生图上
+        self.assertEqual(ins.default_image_workflow("以后跑视频默认用 MiniMax_H3_Ref"), "")
+        # 和生图无关的规则、空值都返回空
+        self.assertEqual(ins.default_image_workflow("以后跑四视图一律用提示词库那条"), "")
+        self.assertEqual(ins.default_image_workflow(""), "")
+        # 多条规则时只取生图那条
+        self.assertEqual(
+            ins.default_image_workflow("以后跑图默认用 Krea2\n以后跑视频用 MiniMax_H3_Ref"),
+            "Krea2",
+        )
+
+    def test_summary_block_keeps_rules(self):
+        block = route_messages._summary_block("用户要求：以后跑四视图都用提示词库")
+        self.assertIn("摘要", block)
+        self.assertIn("提示词库", block)
 
     def test_write_signature_dedupes_retries(self):
         """超时重试会重发同一个写操作：签名必须稳定，否则画布会被改两次"""

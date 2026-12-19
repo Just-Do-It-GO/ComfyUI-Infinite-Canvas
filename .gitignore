@@ -9,6 +9,7 @@ frontend/node_modules/
 frontend/.vite/
 # 本机开发用的 ComfyUI 地址，不进仓库
 frontend/.env.local
+.env.local
 # comfy node publish 打包产物
 node.zip
 
