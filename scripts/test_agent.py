@@ -609,6 +609,23 @@ class AgentToolTests(unittest.TestCase):
         self.assertIn("摘要", block)
         self.assertIn("提示词库", block)
 
+    def test_same_instruction_detected(self):
+        """模型常把一条长期指令拆两次发，要判成同一件事。
+
+        真实翻车：一次调用里发了「…不需要再询问。」和「…中间不要再询问，直接出图。」，
+        参数签名认不出，弹了两张确认卡，用户只确认一张，长期指令里留了半条。
+        """
+        f = route_chat._same_instruction
+        k = route_chat._instruction_key
+        a = k({"instruction": "以后用户让我反推图片时，反推完成后直接用 Krea2 拿反推出的提示词跑一张图给用户，不需要再询问。"})
+        b = k({"instruction": "以后用户让我反推图片时，反推完成后直接用 Krea2 拿反推出的提示词跑一张图给用户，中间不要再询问，直接出图。"})
+        self.assertTrue(f(a, b))
+        # 完全不同的规则不能合并
+        c = k({"instruction": "以后跑四视图一律用提示词库里的四视图原文"})
+        self.assertFalse(f(a, c))
+        # 一模一样当然算重复
+        self.assertTrue(f(a, a))
+
     def test_write_signature_dedupes_retries(self):
         """超时重试会重发同一个写操作：签名必须稳定，否则画布会被改两次"""
         a = route_chat._write_signature("add_node", {"title": "四视图", "workflow": "Qwen_2.1"})

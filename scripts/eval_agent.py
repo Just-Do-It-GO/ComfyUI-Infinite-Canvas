@@ -291,6 +291,20 @@ CASES = [
         },
     },
     {
+        # 2026-12-19 真实翻车：用户只是问「这首歌应该叫啥」，agent 却跑了工作流
+        # 还建了两个节点。问意见的话不该动任何工具
+        "name": "opinion_only",
+        "say": "你觉得这首歌应该叫啥",
+        "nodes": [
+            {"id": "m1", "title": "音乐节点", "type": "workflow", "workflow": "Yue2_T2muisc",
+             "mediaCount": 1},
+        ],
+        "edges": [],
+        "expect_first": [],
+        "allow_no_tools": True,
+        "forbid": ["generate", "add_node", "canvas_ops", "run_node", "build_chain"],
+    },
+    {
         # 2026-12-19 真实翻车：画布上同时有立绘和四视图，视频却连了立绘。
         # 四视图才是多角度的标准角色图，视频参考要用它
         "name": "prefer_four_view",
