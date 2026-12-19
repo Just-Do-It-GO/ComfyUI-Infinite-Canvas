@@ -241,6 +241,27 @@ async function preflightRun(node) {
   return "";
 }
 
+// 两条长期指令是不是在说同一件事。
+// 判据：去掉标点后前缀相同（模型常在前一句后面补半句），
+// 或长度相近且字面高度重合。宁可判成重复（那是幂等，无害），
+// 也不要判成不同（会写进去两条自相矛盾的规则）。
+function sameInstruction(a, b) {
+  const norm = (s) => String(s || "").replace(/[\s，。,.!！?？、;；:："'「」『』]/g, "");
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const short = x.length <= y.length ? x : y;
+  const long = x.length <= y.length ? y : x;
+  // 短的那条是长的那条的前缀（加了半句）
+  if (short.length >= 8 && long.startsWith(short)) return true;
+  // 字面高度重合（用较短的当基准算覆盖率）
+  const set = new Set(short);
+  let hit = 0;
+  for (const ch of long) if (set.has(ch)) hit += 1;
+  return short.length >= 12 && hit / long.length >= 0.85;
+}
+
 const PROMPT_OK = "提示词已填入";
 
 async function fillPrompt(node, text) {
@@ -1276,9 +1297,18 @@ async function executeTool(name, args) {
       if (text.length > 2000) throw new Error("单条规则太长了（上限 2000 字），说得简短一点");
       const cfg = await fetchAgentConfig();
       const current = String(cfg.instructions || "").trim();
-      // 已经有了就不重复写：同一句话记两遍会让 system 变长且自相矛盾
-      if (current.split("\n").some((line) => line.trim() === text)) {
-        return { ok: true, message: `「${text}」已经在长期指令里了，没有重复添加` };
+      // 已经有了就不重复写。除了「一字不差」，还要识别「同一个意思换了个说法」——
+      // 模型经常把一条规则拆成两条发出去（「不需要再询问」/「不要再询问，直接出图」），
+      // 精确比对认不出，结果弹两次确认卡、用户只确认一张，长期指令里留一条半成品
+      const existing = current.split("\n").map((line) => line.trim()).filter(Boolean);
+      const dup = existing.find((line) => sameInstruction(line, text));
+      if (dup) {
+        return {
+          ok: true,
+          message:
+            `这条已经记过了（已有：「${dup}」），没有重复添加。` +
+            "如果是要补充细节，请把补充内容合并进同一条重新记，不要分两次发。",
+        };
       }
       const next = current ? `${current}\n${text}` : text;
       await saveAgentConfig({

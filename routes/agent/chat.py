@@ -89,6 +89,32 @@ def _write_signature(name, args):
     return name + "|" + "&".join(items)
 
 
+def _instruction_key(args):
+    """长期指令的判重键：只比内容，容忍模型换个说法。
+
+    模型常把一条规则拆两次发（「不需要再询问」/「中间不要再询问，直接出图」），
+    参数签名认不出这种情况，结果弹两张确认卡、用户只确认一张，
+    长期指令里留一条半成品。这里按「去掉标点后的前缀 / 字面重合」判同一件事。
+    """
+    if not isinstance(args, dict):
+        return ""
+    text = str(args.get("instruction") or "")
+    return "".join(ch for ch in text if ch not in " \t\n，。,.!！?？、;；:：\"'「」『』")
+
+
+def _same_instruction(a, b):
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    if len(short) >= 8 and long.startswith(short):
+        return True
+    if len(short) < 12:
+        return False
+    return sum(1 for ch in long if ch in set(short)) / len(long) >= 0.85
+
+
 def _pick_skills(raw):
     """本轮展开的技能：用户在输入框里用 / 勾上的那几个。
 
@@ -618,6 +644,8 @@ async def agent_chat(request):
     # 超时重试会让模型把同一个操作再发一遍（它只看到「前端超时」，不知道其实做成了），
     # 这里按「工具 + 参数」去重，避免画布上真被改两次
     write_done = {}
+    # 本次对话已记下的长期指令原文：用于「同一件事换个说法」的判重
+    instruction_done = {}
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             rounds = max(1, min(int(cfg.get("tool_rounds") or _agent_tools.MAX_TOOL_ROUNDS), 50))
@@ -1191,6 +1219,15 @@ async def agent_chat(request):
                         # 于是画布上真的建出两个节点 / 连着断两次同样的线（2026-12-18 实测）
                         sig = _write_signature(name, args)
                         done_before = write_done.get(sig) if sig else None
+                        # 长期指令额外按「内容是否同一件事」判重：模型常把一条规则
+                        # 拆两次发，参数签名认不出，会弹两张确认卡
+                        if done_before is None and name == "remember_instruction":
+                            key = _instruction_key(args)
+                            prev = instruction_done.get("text")
+                            if prev is not None and _same_instruction(_instruction_key({"instruction": prev}), key):
+                                done_before = {
+                                    "message": f"「{prev}」已经记过了，没有重复添加"
+                                }
                         if done_before is not None:
                             result = done_before
                             await resp.write(
@@ -1251,6 +1288,8 @@ async def agent_chat(request):
                             info_done = result if isinstance(result, dict) else {}
                             if sig and not (info_done.get("error") or info_done.get("dismissed")):
                                 write_done[sig] = info_done
+                                if name == "remember_instruction":
+                                    instruction_done["text"] = str(args.get("instruction") or "")
                             # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
                             info = result if isinstance(result, dict) else {}
                             write_ok = not (info.get("error") or info.get("dismissed"))
