@@ -1,5 +1,6 @@
 """会话接口：列表 / 新建 / 读取 / 保存（带版本合并）/ 删除。"""
 
+import json
 import re
 
 from aiohttp import web
@@ -228,10 +229,18 @@ def _clean_trace(trace):
         if isinstance(args, dict):
             kept = {}
             for key, value in list(args.items())[:8]:
-                if isinstance(value, (dict, list)):
-                    continue
                 name_key = str(key)[:40]
                 if not name_key:
+                    continue
+                if isinstance(value, (dict, list)):
+                    # 结构化参数（canvas_ops 的 ops、generate 的 params）以前直接丢掉，
+                    # 结果轨迹里看不到模型到底提交了什么——排障时完全瞎。
+                    # 这里存一份压缩后的 JSON：够看清结构，又不至于把会话撑爆
+                    try:
+                        packed = json.dumps(value, ensure_ascii=False)
+                    except Exception:
+                        continue
+                    kept[name_key] = packed[:800] + ("…" if len(packed) > 800 else "")
                     continue
                 kept[name_key] = str(value)[:100]
             if kept:
