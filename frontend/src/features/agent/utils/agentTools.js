@@ -15,6 +15,7 @@ const TOOL_LABELS = {
   delete_node: "删除节点",
   attach_media: "挂载素材",
   add_image_node: "图片放入画布",
+  remember_instruction: "记住长期指令",
   inspect: "查看信息",
   // 合并进 inspect 之前的工具名，技能文件里可能还在用
   list_nodes: "查看画布节点",
@@ -25,6 +26,7 @@ const TOOL_LABELS = {
   view_asset: "查看图片",
   list_prompts: "查看提示词库",
   generate: "生成内容",
+  load_skill: "读取技能",
   show_asset: "展示素材",
 };
 
@@ -56,6 +58,12 @@ export function stepSummary(name, args) {
   }
   if (name === "generate") {
     return opts.workflow ? `${base} · ${opts.workflow}` : base;
+  }
+  if (name === "load_skill") {
+    // 读的是哪个技能的哪个文件：file 缺省就是 SKILL.md
+    const skill = opts.skill || opts.name || "";
+    const file = opts.file && opts.file !== "SKILL.md" ? ` · ${opts.file}` : "";
+    return skill ? `${base} · ${skill}${file}` : base;
   }
   // 写类工具：带上节点名 / 素材名，和确认卡说的是同一件事
   const nodeTitle = opts.nodeTitle || opts.title;
@@ -120,19 +128,27 @@ function renderPayload(data) {
       : "（还没有工作流）";
   }
 
+  // files / file 有两种形态：素材库给的是对象数组（filename / type / subfolder…），
+  // 技能目录给的是纯文件名数组。以前一律按对象读，遇到字符串就渲染成
+  // 「undefined · undefined · undefined」（2026-12-19 真实截图）
+  const fileLine = (f, i) => {
+    if (typeof f === "string") return `${i !== undefined ? `${i + 1}. ` : ""}${f}`;
+    if (!f || typeof f !== "object") return String(f ?? "");
+    const head = `${f.index ? `${f.index}. ` : i !== undefined ? `${i + 1}. ` : ""}${f.filename || f.name || ""}`;
+    const sub = f.subfolder ? `（${f.subfolder}）` : "";
+    const type = f.type ? ` · ${f.type}` : "";
+    const line = `${head}${sub}${type}`;
+    return typeof f.text === "string" ? `${line}\n${f.text}` : line;
+  };
+
   if (Array.isArray(data.files)) {
     if (!data.files.length) return "（没找到文件）";
-    return data.files
-      .map((f) => {
-        const line = `${f.index ? `${f.index}. ` : ""}${f.filename}${f.subfolder ? `（${f.subfolder}）` : ""} · ${f.type}`;
-        return typeof f.text === "string" ? `${line}\n${f.text}` : line;
-      })
-      .join("\n");
+    return data.files.map(fileLine).filter((line) => line.trim()).join("\n");
   }
   if (data.file) {
     const f = data.file;
-    const line = `${f.index}. ${f.filename}${f.subfolder ? `（${f.subfolder}）` : ""} · ${f.type}`;
-    return typeof f.text === "string" ? `${line}\n${f.text}` : line;
+    const line = fileLine(f);
+    return typeof f?.text === "string" ? `${line}\n${f.text}` : line;
   }
 
   // input / output 两个目录一起查：分组显示
@@ -238,8 +254,18 @@ export function toolArgsDesc(name, args) {
       return `「${args.nodeTitle}」挂载 ${args.filename}`;
     case "add_image_node":
       return `画布新建图片节点 ${args.filename}`;
+    case "remember_instruction":
+      return `记住这条规则：${args.instruction || ""}`;
     case "inspect":
       return `查看 ${(args.targets || []).join(" / ") || "信息"}`;
+    case "load_skill":
+      return `读取技能 ${args.skill || args.name || "?"}${args.file ? ` 的 ${args.file}` : ""}`;
+    case "view_asset":
+      return `查看图片 ${args.filename || ""}`;
+    case "show_asset":
+      return `展示素材${args.filenames ? `（${[].concat(args.filenames).length} 个）` : ""}`;
+    case "generate":
+      return `用 ${args.workflow || "工作流"} 生成`;
     default:
       return JSON.stringify(args);
   }

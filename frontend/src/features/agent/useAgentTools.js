@@ -8,7 +8,7 @@ import { inject } from "vue";
 import { toast } from "../../shared/useToast.js";
 import { fetchAssets } from "../library/api.js";
 import { loadWorkflowFields } from "../../shared/useWorkflowFields.js";
-import { reportToolResult, stopAgent } from "./api.js";
+import { fetchAgentConfig, reportToolResult, saveAgentConfig, stopAgent } from "./api.js";
 
 export function useAgentTools() {
   const graph = inject("canvasGraph");
@@ -146,6 +146,57 @@ function fitFieldValue(field, value) {
 // setNodePrompt 在节点没绑工作流、或该工作流没有 textarea/text 字段时返回 false，
 // 且不报错——调用方以前直接忽略返回值，于是模型带着「提示词已填」的错觉去跑，
 // 出来一张和需求无关的图，下一轮 inspect 才发现 params 是空的（2026-12-18 真实案例）
+// 长期指令里的「以后跑图默认用 XX 工作流」需要由代码兜底：
+// 模型未必照着 system 里的当前版本执行，尤其在历史里还留着旧原话的时候。
+// 这里用和后端 core/agent/instructions.py 相同的判定口径，保持两边一致
+const LONG_TERM_RE = /以后|今后|每次|一律|默认|都(?:用|走|使用)|统一/;
+const IMAGE_INTENT_RE = /跑图|出图|生图|画图|文生图|做图|图片|图像/;
+const VIDEO_INTENT_RE = /视频|续写|音乐|歌曲|音频/;
+const NAME_RE = "[A-Za-z0-9_\u4e00-\u9fff][A-Za-z0-9_.\-\u4e00-\u9fff]*";
+const WORKFLOW_PATTERNS = [
+  new RegExp(`(?:默认|统一)(?:使用|用|走|调用)\\s*(?:工作流\\s*)?[「『"']?(${NAME_RE})[」』"']?`),
+  new RegExp(`(?:使用|用|走|调用)\\s*(?:工作流\\s*)?[「『"']?(${NAME_RE})[」』"']?\\s*(?:工作流|来跑|去跑|跑)`),
+  new RegExp(`工作流[「『"']?(${NAME_RE})[」』"']?`),
+];
+
+function defaultImageWorkflow(instructions) {
+  const text = String(instructions || "");
+  if (!text.trim()) return "";
+  for (const raw of text.split("\n")) {
+    const rule = raw.trim();
+    if (!rule || !LONG_TERM_RE.test(rule)) continue;
+    if (VIDEO_INTENT_RE.test(rule) && !IMAGE_INTENT_RE.test(rule)) continue;
+    if (!IMAGE_INTENT_RE.test(rule)) continue;
+    for (const pattern of WORKFLOW_PATTERNS) {
+      const m = pattern.exec(rule);
+      if (!m) continue;
+      const name = String(m[1] || "").replace(/[「」『』"'“”]/g, "").trim();
+      if (name && name.length >= 2 && !["工作流", "默认", "统一", "使用"].includes(name)) return name;
+    }
+  }
+  return "";
+}
+
+// 事后回读：写完之后重新读一遍，把真实状态回给模型。
+// 为什么必须这么做：以前工具一律回「已成功」，而写入可能因为字段对不上、
+// 节点被复用等原因没落住——模型带着「已经填好了」的错觉继续往下跑，
+// 最后交出一堆空节点（2026-12-19 真实翻车，agent 连续四轮才发现）。
+function verifyParams(node, fields, expect) {
+  const actual = node?.data?.params || {};
+  const problems = [];
+  const labels = [];
+  for (const [field, value] of expect) {
+    const bag = actual[field.nodeId] || {};
+    const got = bag[field.key];
+    const label = field.label && field.label !== field.key ? field.label : field.key;
+    labels.push(`${label}=${String(got ?? "").slice(0, 40)}`);
+    if (got === undefined || got === null || String(got) !== String(value)) {
+      problems.push(`「${label}」没写进去（期望 ${String(value).slice(0, 30)}，实际 ${String(got ?? "空")}）`);
+    }
+  }
+  return { problems, summary: labels.join("，") };
+}
+
 const PROMPT_OK = "提示词已填入";
 
 async function fillPrompt(node, text) {
@@ -201,6 +252,24 @@ async function executeTool(name, args) {
           names.find((name) => normTitle(name) === key) ||
           names.find((name) => normTitle(name).includes(key) || key.includes(normTitle(name)));
         if (hit) wantedWorkflow = hit;
+      }
+      // 标题对不上任何工作流时，再看长期指令有没有交代「以后跑图默认用 XX」。
+      // 放在这里而不是更早：节点名明确指向某个工作流时以节点名为准
+      if (!wantedWorkflow) {
+        try {
+          const cfg = await fetchAgentConfig();
+          const fallback = defaultImageWorkflow(cfg.instructions);
+          if (fallback) {
+            const list = Array.isArray(wf) ? wf : Array.isArray(wf.workflows) ? wf.workflows : [];
+            const names = list
+              .map((item) => String(typeof item === "string" ? item : item?.name || ""))
+              .filter(Boolean);
+            const hit = names.find((name) => normTitle(name) === normTitle(fallback));
+            if (hit) wantedWorkflow = hit;
+          }
+        } catch {
+          // 取不到配置就当没有规则，不能因为读设置失败就建不了节点
+        }
       }
       let existing = key
         ? (graph.nodes?.value || []).find(
@@ -277,9 +346,27 @@ async function executeTool(name, args) {
       if (!node) throw nodeNotFound(args.nodeTitle);
       // 用 fillPrompt 而不是裸调 setNodePrompt：写不进去要抛错让模型看见，
       // 否则它会回「已设置提示词」，实际节点参数还是空的
+      // 提示词里只有一个数字 / 极短：几乎一定是把时长、分辨率这类参数误当成提示词塞进来了
+      //（真实翻车：用户说「每段 5 秒」，节点提示词最后变成了 "5"）
+      const raw = String(args.text || "").trim();
+      if (raw && raw.length <= 4 && /^[\d\s.·秒s:：]+$/i.test(raw)) {
+        throw new Error(
+          `「${raw}」看起来是时长 / 数值参数，不像提示词。要设视频时长请用 set_param 的「时长」字段；`
+          + "提示词请写完整的一段文字描述。"
+        );
+      }
       const filled = await fillPrompt(node, args.text);
       if (filled !== PROMPT_OK) throw new Error(`「${args.nodeTitle}」${filled}`);
-      return { ok: true, message: `已设置「${args.nodeTitle}」提示词` };
+      // 回读确认：提示词字段里现在确实是这段文字
+      const promptFields = await loadWorkflowFields(node.data.workflow || "");
+      const pf = promptFields.find((f) => f.type === "textarea" || f.type === "text");
+      if (pf) {
+        const check = verifyParams(node, promptFields, [[pf, raw]]);
+        if (check.problems.length) {
+          throw new Error(`「${args.nodeTitle}」提示词写入失败：${check.problems.join("；")}`);
+        }
+      }
+      return { ok: true, message: `已设置「${args.nodeTitle}」提示词（${raw.length} 字）` };
     }
     case "set_param": {
       const node = findNodeByTitle(args.nodeTitle);
@@ -289,7 +376,30 @@ async function executeTool(name, args) {
       // 必须用 loadWorkflowFields：接口回的是 { fields, previewNodes }，
       // 直接拿响应体当数组会在这一步抛「fields.find is not a function」
       const fields = await loadWorkflowFields(node.data.workflow);
-      const target = fields.find((f) => f.key === args.field || f.label === args.field);
+      // 同一个工作流里 key 可能重名（H3 的 「value」既是提示词(textarea) 又是时长(number)），
+      // 只按 key 取第一个会把时长 5 写进提示词里——这是真实翻车：
+      // 用户说「每段 5 秒」，agent 填完时长，提示词就变成了 "5"。
+      // 所以先在 label 里精确找；再在 key 命中的多个字段里按值类型消歧
+      const byLabel = fields.filter((f) => f.label === args.field);
+      let target = byLabel.length === 1 ? byLabel[0] : null;
+      if (!target) {
+        const byKey = fields.filter((f) => f.key === args.field);
+        if (byKey.length === 1) {
+          target = byKey[0];
+        } else if (byKey.length > 1) {
+          // 多个同 key 字段：按值的形态选——数字给 number/slider，文本给 textarea/text
+          const wantsNumber =
+            typeof args.value === "number" ||
+            (typeof args.value === "string" && args.value.trim() !== "" &&
+              Number.isFinite(Number(args.value.trim())));
+          target =
+            byKey.find((f) =>
+              wantsNumber
+                ? ["number", "slider", "random"].includes(f.type)
+                : ["text", "textarea"].includes(f.type)
+            ) || byKey[0];
+        }
+      }
       if (!target) throw new Error(`节点「${args.nodeTitle}」没有字段「${args.field}」`);
       const value = fitFieldValue(target, args.value);
       const params = { ...(node.data.params || {}) };
@@ -297,7 +407,30 @@ async function executeTool(name, args) {
       // 走画布的统一写入：store 与 v-model 两份对象一起更新，
       // 否则快照里还是旧参数，助手会误以为没设置成功
       graph.writeParams?.(node.id, params) ?? (node.data.params = params);
-      return { ok: true, message: `已设置「${args.nodeTitle}」${target.label || target.key}` };
+      // 写完回读：确认真的落了，不是「我以为落了」
+      const check = verifyParams(node, fields, [[target, value]]);
+      if (check.problems.length) {
+        throw new Error(`「${args.nodeTitle}」写入失败：${check.problems.join("；")}`);
+      }
+      // 回一份该节点当前的**全部**参数快照：模型改完一个字段后，
+      // 下一步（比如开参考视频开关）很容易把别的字段又写坏——真实翻车：
+      // 改完开关，提示词又变回了 "5"。把「现在全是什么」直接回给它，
+      // 下一轮它就有依据核对，而不是凭印象
+      const current = [];
+      for (const [nodeId, bag] of Object.entries(params || {})) {
+        for (const [key, value] of Object.entries(bag || {})) {
+          const def = fields.find((f) => f.nodeId === nodeId && f.key === key);
+          const label = def?.label && def.label !== key ? `${def.label}(${key})` : key;
+          const shown = String(value);
+          current.push(`${label}=${shown.length > 60 ? shown.slice(0, 60) + "…" : shown}`);
+        }
+      }
+      return {
+        ok: true,
+        message:
+          `已设置「${args.nodeTitle}」${target.label || target.key}` +
+          (current.length ? `；该节点当前参数：${current.join("，")}` : ""),
+      };
     }
     case "run_node": {
       const node = findNodeByTitle(args.nodeTitle);
@@ -305,6 +438,24 @@ async function executeTool(name, args) {
       // 没选工作流的节点提交必失败，而 runShotNode 是异步的（不 await），
       // 不在这里先拦，工具会回「已提交」、实际什么都没跑
       if (!node.data?.workflow) throw new Error(`节点「${args.nodeTitle}」还没有选择工作流`);
+
+      // 没填提示词就运行 = 拿默认值出图，结果和用户要的没关系。
+      // 真实翻车：建完段节点、连好线，直接 run_node，提示词/时长/开关全是空的，
+      // 还汇报「已全部提交」。这类「空跑」必须当场拦下来，让模型先把内容填好
+      const wfFields = await loadWorkflowFields(node.data.workflow);
+      const promptField = wfFields.find(
+        (f) => f.type === "textarea" || f.type === "text"
+      );
+      if (promptField) {
+        const bag = (node.data?.params || {})[promptField.nodeId] || {};
+        const current = String(bag[promptField.key] ?? "").trim();
+        if (!current) {
+          throw new Error(
+            `「${args.nodeTitle}」的提示词还是空的，先 set_prompt 填好再运行`
+            + "（直接跑会拿默认提示词出一张和需求无关的图/视频）。"
+          );
+        }
+      }
       // 提交失败（上传失败 / ComfyUI 拒单）不会回到工具结果里，只会变成静默的
       // unhandled rejection，界面上就是「说已提交，节点一直不动」。这里兜住并提示
       const submit = (id) => {
@@ -372,6 +523,118 @@ async function executeTool(name, args) {
           (fed ? `，${args.to} 现有 ${fed} 张输入素材` : ""),
       };
     }
+    case "build_chain": {
+      // 一次搭好多段生成链。为什么要有这个工具：
+      // 手工建 N 段 = add_node×N + connect_nodes×(2N-1) + set_param×N 起步，
+      // 十几个调用里只要错一处（漏连参考图、忘了串链、字段名写错），
+      // 出来的就是角色走样、续写接不上的废片，而模型自己发现不了。
+      // 这些结构性的东西由代码保证，模型只负责说清「几段、什么提示词」。
+      const workflow = String(args.workflow || "").trim();
+      if (!workflow) throw new Error("build_chain 需要 workflow（每段用哪个工作流）");
+      const count = Math.max(1, Math.min(Number(args.count) || 0, 20));
+      if (!count) throw new Error("build_chain 需要 count（建几段）");
+      const prompts = Array.isArray(args.prompts) ? args.prompts.map((p) => String(p ?? "")) : [];
+      if (prompts.length !== count) {
+        throw new Error(
+          `prompts 有 ${prompts.length} 条，但 count 是 ${count}——必须一一对应，` +
+          "每段写一条完整的提示词（不要用「5」这类参数值凑数）"
+        );
+      }
+      const empty = prompts.findIndex((p) => !p.trim());
+      if (empty >= 0) throw new Error(`第 ${empty + 1} 段的提示词是空的`);
+
+      const fields = await loadWorkflowFields(workflow);
+      if (!fields.length) throw new Error(`工作流「${workflow}」没有可填字段，检查是否配置正确`);
+      const promptField = fields.find((f) => f.type === "textarea" || f.type === "text");
+      if (!promptField) throw new Error(`工作流「${workflow}」没有提示词字段`);
+
+      // 参数按 label 匹配：H3 的 key「value」既是提示词又是时长，只按 key 会写错地方
+      const sharedParams = [];
+      for (const [rawKey, rawValue] of Object.entries(args.params || {})) {
+        const field =
+          fields.find((f) => f.label === rawKey) ||
+          fields.filter((f) => f.key === rawKey).find((f) => f.type !== "textarea" && f.type !== "text");
+        if (!field) throw new Error(`工作流「${workflow}」没有参数「${rawKey}」，可用：${fields.map((f) => f.label || f.key).join("、")}`);
+        const value = fitFieldValue(field, rawValue);
+        sharedParams.push([field, value]);
+      }
+
+      // 参考图节点：名字必须真实存在，否则「连上了但没连上」
+      const refNames = (Array.isArray(args.refs) ? args.refs : []).map((r) => String(r ?? "").trim()).filter(Boolean);
+      const refNodes = [];
+      for (const name of refNames) {
+        const node = findNodeByTitle(name);
+        if (!node) throw new Error(`找不到参考图节点「${name}」，先用 add_image_node 把它放到画布上`);
+        refNodes.push(node);
+      }
+
+      graph.captureUndo?.();
+      const prefix = String(args.titlePrefix || "").trim() || workflow;
+      const created = [];
+      for (let i = 0; i < count; i += 1) {
+        const slot = graph.slotInView?.({ offset: i }) || { x: 0, y: 0 };
+        const id = graph.addNode(slot);
+        if (!id) throw new Error(`第 ${i + 1} 段建节点失败`);
+        const node = graph.findNode?.(id);
+        if (node) {
+          node.data.workflow = workflow;
+          node.data.params = {};
+        }
+        const title = `${prefix}${i + 1}`;
+        if (!graph.renameNode?.(id, title)) throw new Error(`第 ${i + 1} 段改名失败`);
+        created.push({ id, title });
+      }
+
+      // 填提示词与参数：直接把 params 写进节点的字段树
+      for (let i = 0; i < count; i += 1) {
+        const target = graph.findNode?.(created[i].id);
+        if (!target) continue;
+        const params = {};
+        params[promptField.nodeId] = { [promptField.key]: prompts[i] };
+        for (const [field, value] of sharedParams) {
+          params[field.nodeId] = { ...(params[field.nodeId] || {}), [field.key]: value };
+        }
+        graph.writeParams?.(target.id, params);
+      }
+
+      // 参考图连到**每一段**——这是多段保持角色一致的关键，由代码保证不漏
+      for (const ref of refNodes) {
+        for (const seg of created) graph.addEdge(ref.id, null, seg.id, null);
+      }
+      // 段与段串链：续写靠这条线把上一段产物喂给下一段
+      if (args.chain !== false) {
+        for (let i = 1; i < created.length; i += 1) {
+          graph.addEdge(created[i - 1].id, null, created[i].id, null);
+        }
+      }
+
+      // 建完回读一遍真实状态：不靠"我以为"，靠"我查过"
+      const report = created.map((seg, i) => {
+        const node = graph.findNode?.(seg.id);
+        const own = (node?.data?.params || {});
+        const promptText = String(own[promptField.nodeId]?.[promptField.key] ?? "");
+        const inputCount = (node?.data?.inputMedia || []).length;
+        const edgesIn = (graph.edges?.value || []).filter((e) => e.target === seg.id).length;
+        return `${seg.title}（提示词 ${promptText.length} 字，上游 ${Math.max(inputCount, edgesIn)} 条）`;
+      });
+
+      if (args.run) {
+        for (const seg of created) {
+          Promise.resolve(graph.runShotNode(seg.id)).catch((err) => {
+            toast.error(`「${seg.title}」提交失败：${err?.message || err}`);
+          });
+        }
+      }
+
+      return {
+        ok: true,
+        message:
+          `已建 ${count} 段「${workflow}」：${report.join("；")}。` +
+          (refNodes.length ? `参考图「${refNodes.map((n) => n.data?.title).join("、")}」已连到每一段。` : "") +
+          (args.chain !== false && count > 1 ? "各段已串成链（段1→段2→…）。" : "") +
+          (args.run ? "已提交运行。" : "还没运行，要跑就说一声。"),
+      };
+    }
     case "disconnect_nodes": {
       const from = findNodeByTitle(args.from);
       const to = findNodeByTitle(args.to);
@@ -404,6 +667,29 @@ async function executeTool(name, args) {
       if (!found.node) throw new Error(found.reason || nodeNotFound(args.nodeTitle).message);
       graph.deleteNode(found.node.id);
       return { ok: true, message: `已删除节点「${found.node.data?.title || args.nodeTitle}」` };
+    }
+    case "remember_instruction": {
+      // 长期规则写进设置的 agent_instructions：后端每轮都会把它拼进 system，
+      // 不参与历史压缩，所以不会像对话内容那样被挤掉
+      const text = String(args.instruction || "").trim();
+      if (!text) throw new Error("要记住的规则是空的");
+      if (text.length > 2000) throw new Error("单条规则太长了（上限 2000 字），说得简短一点");
+      const cfg = await fetchAgentConfig();
+      const current = String(cfg.instructions || "").trim();
+      // 已经有了就不重复写：同一句话记两遍会让 system 变长且自相矛盾
+      if (current.split("\n").some((line) => line.trim() === text)) {
+        return { ok: true, message: `「${text}」已经在长期指令里了，没有重复添加` };
+      }
+      const next = current ? `${current}\n${text}` : text;
+      await saveAgentConfig({
+        providers: cfg.providers || [],
+        default: cfg.default || {},
+        instructions: next,
+      });
+      return {
+        ok: true,
+        message: `已把「${text}」写入长期指令，之后每次对话都会生效（用户可在「模型配置 → 长期指令」里修改）`,
+      };
     }
     case "add_image_node": {
       // 真正「把图放到画布上」：新建一个只装图、不绑工作流的图片节点。
