@@ -20,17 +20,9 @@ TOOL_SPECS = [
         "function": {
             "name": "inspect",
             "description": (
-                "查看信息，只读、不改画布。要看的都塞进同一个调用：targets 选类型，"
-                "后面的列表填具体名字；名字留空就返回该类型的全量列表。"
-                "同一个请求不要为这几件事反复调用这个工具，同一类有好几个也一次填进列表。\n"
-                "canvas：画布上的节点与连线；\n"
-                "node：节点的参数与素材（要填 nodes）；\n"
-                "workflow：填了 workflows 返回这些工作流的可填字段，不填就只列名字；\n"
-                "prompt：提示词库，填了 prompts 返回完整原文，不填出列表（可用 query / prompt_type 过滤）；\n"
-                "assets：素材库文件，按修改时间倒序带 1 起始的 index，和素材库面板顺序一致——"
-                "用户说「第 N 张」就把 index 填 N，不要自己数。\n"
-                "directories 只对 assets 生效：input 是用户上传的素材（默认），output 是工作流产物，"
-                "两边都要看就一起填。文本文件（.txt / .json，比如反推产物）的正文会直接带在文件条目里。"
+                "只读查看，不改画布。一次把要看的都填进 targets，"
+                "同一类有好几个也一次列全——不要为几件事反复调用本工具。"
+                "各 target 返回什么、参数怎么填，见下面的参数说明。"
             ),
             "parameters": {
                 "type": "object",
@@ -147,13 +139,26 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "set_param",
-            "description": "设置节点工作流的某个参数。field 必须是 inspect（targets 选 workflow）返回的真实字段名，不要编造。",
+            "description": "设置节点工作流的某个参数（时长 / 分辨率 / 开关 / 比例等），不影响提示词。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "nodeTitle": {"type": "string"},
-                    "field": {"type": "string"},
-                    "value": {"description": "参数值（字符串或数字）"},
+                    "nodeTitle": {"type": "string", "description": "节点名"},
+                    "field": {
+                        "type": "string",
+                        "description": (
+                            "**用 inspect 返回的 label（中文名），不要用 key**。"
+                            "同一工作流里 key 会重名——H3 的「value」既是提示词又是「时长」，"
+                            "传 key 会把值写进错误的位置（真实翻车：时长 5 覆盖了提示词）。"
+                            "例：field「时长」而不是 field「value」。"
+                        ),
+                    },
+                    "value": {
+                        "description": (
+                            "参数值。数字字段传数字（5 而不是「5秒」）；"
+                            "开关用 true/false；下拉框传 inspect 返回的选项原文"
+                        )
+                    },
                 },
                 "required": ["nodeTitle", "field", "value"],
             },
@@ -164,30 +169,30 @@ TOOL_SPECS = [
         "function": {
             "name": "run_node",
             "description": (
-                "运行 nodeTitle 指定的这一个节点（出图/跑视频），不会去跑别的节点。"
-                "用户说「把 A 的图拉线给 B 然后运行」时要运行 B，不要运行上游的 A——"
-                "连线已经自动把 A 的产物放进 B 的输入素材了。"
-                "用户一次点名多个节点（或要求整条链跑通）时，就按顺序连续调用多次 run_node，"
-                "不必等上一个跑完：下游会先进入排队，上游产物落定后自动提交。"
-                "只点名一个时就只跑那一个，不要连带跑它的上下游。"
-                "提交是异步的，调用立刻返回，不要因为「还没看到产物」就停下来等用户。"
-                "mode=rerun（默认，推荐）：原地重跑，新结果覆盖到这个节点本身。"
-                "节点上已有的旧产物会被丢弃——用户要的就是「这个节点重新出图」，"
-                "这是绝大多数情况该用的模式。"
-                "mode=dispatch：节点自身已有产物时派发一个新的下游节点运行，"
-                "产物落在新节点、原节点保留（画布上会多出一个节点，用户经常会问「怎么多了个节点」）。"
-                "只有用户明确说「接着往下生成 / 在它的结果上继续做一步」时才用 dispatch。"
-                "⚠️ 用户说「弄一个新的 / 再来一个 / 另一个 / 新建一条链」时**不要调这个工具**："
-                "那是要 add_node 建新节点，rerun 会把旧产物覆盖掉、旧内容就没了。"
+                "运行指定节点，只跑这一个。提交是异步的，调用立刻返回，"
+                "不要因为「还没看到产物」就停下来等。"
+                "点名一个就跑一个；点名多个或说「整条链跑通」就连着调多次，"
+                "下游会自动等上游落定再提交，不用手动排序。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "nodeTitle": {"type": "string"},
+                    "nodeTitle": {
+                        "type": "string",
+                        "description": (
+                            "要运行的节点名。用户说「把 A 连给 B 然后跑」时填 B——"
+                            "连线已经把 A 的产物放进 B 的输入了，不要跑 A"
+                        ),
+                    },
                     "mode": {
                         "type": "string",
                         "enum": ["dispatch", "rerun"],
-                        "description": "dispatch=派发下游（默认）；rerun=原地重跑并丢弃已有产物",
+                        "description": (
+                            "默认 rerun：原地重跑，新结果覆盖本节点（绝大多数情况用这个）。"
+                            "dispatch：派一个新下游节点出来，原节点保留，画布上会多一个节点——"
+                            "只有用户明确说「接着往下生成」才用。"
+                            "用户说「弄个新的 / 再来一个」时别调本工具，改用 add_node 或 build_chain。"
+                        ),
                     },
                 },
                 "required": ["nodeTitle"],
@@ -202,6 +207,8 @@ TOOL_SPECS = [
                 "把上游节点连到下游节点，上游产物（图片/视频）自动流入下游作为输入素材。"
                 "连上之后直接运行下游节点即可，不需要为了把图传给下游先运行上游"
                 "（下游会自动等上游跑完再提交）。"
+                "**用户说「连给 B」只说了一半：只要句子里还有「跑 / 生成 / 出图 / 看看」，"
+                "就必须在同一轮里接着 run_node(B)**——只连线不跑，用户还得再催一次。"
                 "**多段串行生成时，参考图节点要连到每一个下游节点，不能只连第一个**："
                 "字段按类型取素材，只连第一个的话第二段起参考图就丢了。"
                 "要断掉已有连线用 disconnect_nodes。"
@@ -213,6 +220,70 @@ TOOL_SPECS = [
                     "to": {"type": "string", "description": "下游节点名称"},
                 },
                 "required": ["from", "to"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "build_chain",
+            "description": (
+                "**一次调用搭好多段生成链**：建 N 个同工作流的节点、把参考图连到每一个、"
+                "段与段串成链（段1→段2→…）、填提示词和参数。"
+                "用户说「用这张图跑 3 段视频」「这几张图连续生 5 张」这类多段需求时用它，"
+                "不要手工 add_node × N + connect_nodes × (2N-1) + set_param × N——"
+                "那样十几个调用里必错一处。"
+                "建完会返回每个节点的实际状态，可以直接接着 run_node。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "workflow": {
+                        "type": "string",
+                        "description": "每一段用的工作流名称（分段用不同工作流时改用 add_node 手工建）",
+                    },
+                    "count": {
+                        "type": "integer",
+                        "description": "建几段",
+                    },
+                    "titlePrefix": {
+                        "type": "string",
+                        "description": "节点名前缀，会拼成「前缀1」「前缀2」…；不填用工作流名",
+                    },
+                    "prompts": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "每段的提示词，**长度必须等于 count**。"
+                            "每段内容不同时就一条条写；内容相同也要重复写 count 次。"
+                            "不要填「5」「5秒」这种参数值。"
+                        ),
+                    },
+                    "refs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "参考图节点名（画布上已有的图片节点）。"
+                            "填了就会连到**每一段**——这是多段保持角色一致的关键。"
+                        ),
+                    },
+                    "params": {
+                        "type": "object",
+                        "description": (
+                            "每段共用的参数，键用 inspect 返回的 **label**（如「时长」「百万像素」「像素比例」），"
+                            "不要用 key——同一工作流里 key 可能重名（H3 的 value 既是提示词又是时长）。"
+                        ),
+                    },
+                    "chain": {
+                        "type": "boolean",
+                        "description": "是否把各段串成链（段1→段2→…，用于视频续写）。默认 true",
+                    },
+                    "run": {
+                        "type": "boolean",
+                        "description": "建完是否直接运行。默认 false，先让用户看结构再跑",
+                    },
+                },
+                "required": ["workflow", "count", "prompts"],
             },
         },
     },
@@ -257,6 +328,30 @@ TOOL_SPECS = [
                     "title": {"type": "string", "description": "可选：节点名称，不填就用文件名"},
                 },
                 "required": ["filename"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember_instruction",
+            "description": (
+                "把用户交代的一条**长期规则**记下来，之后每次对话都自动生效"
+                "（不会被历史压缩冲掉）。"
+                "只在用户明确表达「以后都…」「每次都…」「以后不要再…」这类长期要求时调用。"
+                "一次只记一条，写成一句能独立看懂的话，不要带「这次」「刚才」这种上下文依赖词。"
+                "**不要**把一次性的临时要求记进来（比如这次用什么比例、这次改成什么颜色）。"
+                "调用后前端会弹确认，用户同意才真正写入。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "instruction": {
+                        "type": "string",
+                        "description": "要记住的规则，一句话，例如「跑四视图时一律使用提示词库里的『四视图』原文」",
+                    },
+                },
+                "required": ["instruction"],
             },
         },
     },
@@ -313,6 +408,10 @@ TOOL_SPECS = [
                 "就是一个 generate 调用，不要先 add_node + set_param + attach_media 再 run_node。"
                 "它只生成、不动画布：不建节点、不连线。只有用户明确要改画布时才用 add_node 那组工具。"
                 "生成要几十秒到几分钟，一次只调用一次，不要为了「多试几张」连续调用。"
+                "**种子**：用户要「换一张 / 重抽 / 再来一版」→ 不要传上次的种子（种子相同+提示词相同=出图相同）；"
+                "用户说「用刚才那个种子」→ 把上次返回的 seed 原样填进 params；没提种子就什么都别传。"
+                "**字段自查**：工作流名和字段名由 generate 自己校验，不要为了确认字段先 inspect 一遍 workflow，"
+                "选错了它会报错，那时再 inspect。"
             ),
             "parameters": {
                 "type": "object",
@@ -325,10 +424,11 @@ TOOL_SPECS = [
                     "params": {
                         "type": "object",
                         "description": (
-                            "其他参数都放这里：开关 / 时长 / 分辨率 / 参考视频 / 图片素材等，"
-                            "键用 inspect 返回的 key 或中文 label，值用界面上的原文。"
-                            "随机种子（random 类型）不用传：不传就会每次重新随机；"
-                            "只有用户明确要求固定某个种子时才传"
+                            "其余字段（开关 / 时长 / 分辨率 / 参考图 / 参考视频）都放这里，"
+                            "键用 inspect 返回的 label（如「时长」「像素比例」「参考视频」），"
+                            "值用界面上的原文。图片字段直接填素材库文件名，单个或数组都行。"
+                            "种子：说「换一张 / 重抽」时不要传（相同种子=同一张图）；"
+                            "说「用刚才那个种子」时把上次返回的 seed 原样填进来；没提就别传"
                         ),
                     },
                     "timeout": {
@@ -422,6 +522,8 @@ WRITE_TOOLS = {
     "delete_node",
     "attach_media",
     "add_image_node",
+    "remember_instruction",
+    "build_chain",
 }
 
 # 低风险写操作：等价于手动点一下，而且每个操作都进了撤销栈（Ctrl+Z 能退），
@@ -434,6 +536,8 @@ AUTO_TOOLS = {
     "disconnect_nodes",
     "attach_media",
     "add_image_node",
+    # 建多段链 = 把上面这些手动操作打包成一次调用，同样进撤销栈，一起放开
+    "build_chain",
     # 跑工作流也不损失数据，只是耗时，一起放开
     "run_node",
 }

@@ -15,6 +15,21 @@ from ...workflows import _list_workflows
 from .fields import _fit_field_value
 
 
+# 模型猜图片字段名时最常写的几个词
+_IMAGE_FIELD_GUESS = ("image", "images", "image_path", "image_paths", "img", "picture",
+                      "reference", "ref", "input_image", "image_input", "photo")
+
+
+def _looks_like_image_field(key):
+    """这个键名看起来是不是在指「图片」——模型通常写 image / image_path / reference"""
+    text = str(key or "").strip().lower()
+    if not text:
+        return False
+    if text in _IMAGE_FIELD_GUESS:
+        return True
+    return any(word in text for word in ("image", "img", "picture", "photo"))
+
+
 def _normalize_image_paths(workflow):
     """把 image_paths 这类「JSON 字符串数组」的输入统一成合法数组。
 
@@ -326,6 +341,18 @@ async def exec_generate(
 
     name = str(args.get("workflow") or "").strip()
     if not name:
+        # 用户交代过「以后跑图默认用 XX 工作流」时，以设置里的当前值为准，
+        # 而不是列表第一个也不是历史里说过的话——规则改了之后代码立刻跟上，
+        # 不依赖模型记得（它很容易服从对话历史里那句旧的原话）
+        try:
+            from ..instructions import default_image_workflow
+
+            from ...settings import _load_settings
+
+            name = default_image_workflow(_load_settings().get("agent_instructions"))
+        except Exception:
+            name = ""
+    if not name:
         items = _list_workflows()
         name = items[0]["name"] if items else ""
     if not name:
@@ -377,6 +404,9 @@ async def exec_generate(
         payload = defs.get(class_type) or {}
         return (payload.get("options") or {}).get(field.get("key"))
 
+    # 图片 / 图片列表字段的真实 key：既要用来判断「该不该提醒没挂图」，
+    # 也要在模型把字段名猜错时（image / image_path…）直接把正确名字回给它
+    image_fields = [f["key"] for f in fields if f.get("type") in ("image", "image_list")]
     # 额外参数：键可以是字段 key，也可以是界面上显示的名字
     extra = args.get("params")
     ignored = []
@@ -388,7 +418,19 @@ async def exec_generate(
         for key, value in extra.items():
             field = next((f for f in fields if f["key"] == key or f["label"] == key), None)
             if not field:
-                # 不是这个工作流的字段（比如提示词库里 JSON 带的 wh_ratio）：
+                # 模型想填「图片」却猜错了字段名（image / image_path / reference_image…）：
+                # 静默忽略会退化成纯文生图，跑出一张和参考图无关的图，用户白等几十秒。
+                # 这种情况直接拦下来，把真实字段名告诉它，让它改对再提交
+                guess = str(key).strip().lower()
+                if image_fields and _looks_like_image_field(guess):
+                    return False, {
+                        "error": (
+                            f"工作流「{name}」没有字段「{key}」。它的图片字段是："
+                            f"{'、'.join(image_fields)}；请把参考图文件名填到这些键下重新提交。"
+                            "（这次没有提交，不会浪费一次生成）"
+                        )
+                    }
+                # 其余不是这个工作流的字段（比如提示词库里 JSON 带的 wh_ratio）：
                 # 静默丢掉会让模型以为设置成功了，这里记下来回给模型说明
                 ignored.append(str(key))
                 continue
@@ -525,7 +567,6 @@ async def exec_generate(
     # 也让「这张是哪个种子出的」在对话里可追溯
     if rolled_seeds:
         payload["seed"] = rolled_seeds
-    image_fields = [f["key"] for f in fields if f.get("type") in ("image", "image_list")]
     if image_fields and not fed_images:
         payload["warning"] = (
             f"这次没有给工作流「{name}」传任何图片（图片字段：{'、'.join(image_fields)}），"
