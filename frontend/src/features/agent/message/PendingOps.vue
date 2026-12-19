@@ -20,6 +20,11 @@
               （模型填写的是「{{ op.args.nodeTitle }}」）
             </span>
           </template>
+          <!-- 长期指令：写成一句「之后都会生效」的问话，用户一眼知道点了以后是什么后果 -->
+          <template v-else-if="op.name === 'remember_instruction'">
+            记住这条长期规则（之后每次对话都会生效）：
+            <span class="ap-op-rule">{{ op.args.instruction }}</span>
+          </template>
           <template v-else>{{ toolLabel(op.name) }}：{{ toolArgsDesc(op.name, op.args) }}</template>
         </span>
         <span v-if="op.state === 'running'" class="ap-op-state">执行中…</span>
@@ -148,6 +153,17 @@ function dismiss() {
   text-align: center;
   line-height: 1.6;
   color: var(--c-accent);
+}
+
+.ap-op-rule {
+  display: block;
+  margin-top: 3px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border-left: 2px solid var(--accent-yellow);
+  background: color-mix(in srgb, var(--accent-yellow) 10%, transparent);
+  color: var(--c-text);
+  line-height: 1.6;
 }
 
 .ap-op-desc {

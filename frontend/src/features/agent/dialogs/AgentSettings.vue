@@ -164,12 +164,8 @@
             <div class="as-card-title">对话参数</div>
             <div class="as-field is-inline">
               <span class="as-label">上下文</span>
-              <SelectBox
-                v-model="active.context_turns"
-                class="as-input as-select"
-                :options="contextTurnOptions"
-              />
-              <span class="as-divider" aria-hidden="true" />
+              <!-- 不再按「最近 N 轮」截断：轮数是拍脑袋的数，10 轮就能把一条长期要求冲掉。
+                   现在只按 token 预算装填，装不下时把老历史压成摘要（见后端 _summarize_dropped） -->
               <input
                 v-model.number="active.context_tokens"
                 class="as-input as-num"
@@ -375,10 +371,45 @@
       <div class="as-foot">
         <span class="as-label">默认模型</span>
         <SelectBox v-model="defaultKey" class="as-input as-select as-default" :options="modelOptions" />
+        <!-- 长期指令：用户交代的「以后都这样做」，作为永久上下文注入，不参与历史压缩 -->
+        <button
+          class="as-btn as-instr"
+          type="button"
+          :title="'长期指令：写在这里的规则每次对话都生效，不会被历史压缩冲掉'"
+          @click="instructionsOpen = !instructionsOpen"
+        >
+          长期指令
+        </button>
         <span class="as-msg" :class="{ 'is-error': error }">{{ message }}</span>
         <button class="as-btn is-accent" type="button" :disabled="saving" @click="save">
           {{ saving ? "保存中…" : "保存" }}
         </button>
+      </div>
+
+      <!-- 长期指令编辑面板：内容随「保存」一起落盘。
+           外面这层是全窗口遮罩，面板在遮罩里居中 -->
+      <div v-if="instructionsOpen" class="as-instr-mask" @click.self="instructionsOpen = false">
+        <div class="as-instr-panel">
+        <div class="as-instr-head">
+          <span>长期指令</span>
+          <button class="as-instr-close" type="button" title="收起" @click="instructionsOpen = false">×</button>
+        </div>
+        <p class="as-instr-tip">
+          写在这里的规则每次对话都生效，不会被历史压缩冲掉。一行一条更清楚。
+        </p>
+        <textarea
+          v-model="draft.instructions"
+          class="as-instr-text"
+          spellcheck="false"
+          placeholder="每行一条，例如：&#10;跑四视图时一律使用我提示词库里的「四视图」原文&#10;重新生成时新建节点，不要覆盖画布上已有的产物&#10;出图默认用 3:2，不要每次问我"
+        ></textarea>
+        <div class="as-instr-foot">
+          <span class="as-instr-count">{{ instructionsSummary }}</span>
+          <button class="as-btn is-accent" type="button" :disabled="saving" @click="save">
+            {{ saving ? "保存中…" : "保存" }}
+          </button>
+        </div>
+        </div>
       </div>
     </div>
   </FloatingWindow>
@@ -402,7 +433,19 @@ const title = "模型配置";
 const visible = computed(() => isDialogOpen(key));
 
 // 本地草稿：改完点保存才落盘，避免一边输入一边写磁盘
-const draft = reactive({ providers: [], default: { provider: "", model: "" } });
+const draft = reactive({ providers: [], default: { provider: "", model: "" }, instructions: "" });
+// 长期指令面板：默认收起，点按钮展开
+const instructionsOpen = ref(false);
+const instructionsCount = computed(() => String(draft.instructions || "").trim().length);
+// 底部那句提示：明确是「几条 + 多少个字」，避免把字符数误读成条数
+const instructionsSummary = computed(() => {
+  const lines = String(draft.instructions || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return "还没有规则，一行写一条";
+  return `${lines.length} 条规则 · ${instructionsCount.value} 字`;
+});
 const activeId = ref("");
 const newModel = ref("");
 const keyVisible = ref(false);
@@ -443,7 +486,6 @@ const modelOptions = computed(() =>
   defaultOptions.value.length ? defaultOptions.value : [{ value: "", label: "（还没有可用模型）" }]
 );
 
-const contextTurnOptions = [5, 10, 20, 30, 50].map((n) => ({ value: n, label: `最近 ${n} 轮` }));
 
 function thinkingOptions(provider) {
   return (provider?.thinking_values || []).map((v) => ({
@@ -455,6 +497,7 @@ function thinkingOptions(provider) {
 function resetDraft(data) {
   draft.providers = (data.providers || []).map((p) => ({ ...p, models: [...(p.models || [])] }));
   draft.default = { ...(data.default || { provider: "", model: "" }) };
+  draft.instructions = String(data.instructions || "");
   activeId.value = draft.default.provider || draft.providers[0]?.id || "";
   deletingId.value = "";
   newModel.value = "";
@@ -649,6 +692,7 @@ async function save() {
   error.value = false;
   try {
     const data = await saveAgentConfig({
+      instructions: draft.instructions || "",
       providers: draft.providers.map((p) => ({
         id: p.id,
         name: p.name,
@@ -1289,6 +1333,137 @@ async function save() {
   border: 1px solid var(--c-line);
   border-radius: 12px;
   background: var(--c-input-bg);
+}
+
+/* 长期指令：按钮上的小圆点显示已写多少字，面板浮在底部之上 */
+.as-instr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* 全窗口遮罩：把焦点收在面板上，点空白处收起 */
+/* 遮罩盖满整个弹窗：.float-window 上有 transform，fixed 会被它锁成
+   内容区的包含块，所以用 absolute + 负边距抵消 .float-body 的 16px padding，
+   这样遮罩才铺满整个窗口，面板也才是相对窗口居中 */
+.as-instr-mask {
+  /* 用 fixed + 视口单位对齐整个弹窗：.float-window 是 fixed 居中、
+     宽 92vw / 高 86vh，所以照着同样的尺寸和居中方式铺一层遮罩，
+     面板在遮罩里 flex 居中 = 窗口居中。
+     （放在 .float-body 里用 absolute 会跟着内容滚动、还会被 padding 收边） */
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 92vw;
+  height: 86vh;
+  transform: translate(-50%, -50%);
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 面板贴满遮罩，只留这一圈边距；想更大就调小它 */
+  padding: 40px;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 20px;
+}
+
+.as-instr-panel {
+  /* 不要撑满整窗：900 宽、最高 520 足够写几十条规则，
+     再大就只是空着的深色块，反而压住底下的配置让人看不清自己在改什么 */
+  width: min(900px, 100%);
+  height: min(520px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid var(--c-border);
+  /* 毛玻璃：和 SelectBox 下拉同一套写法。玻璃主题下 --c-panel 只有 0.55 透明度，
+     单靠 blur 糊不住底下的大字，所以先垫一层 --c-bg 压住，
+     再叠一层 --c-panel 保留主题色调，合计接近不透明但仍有模糊质感 */
+  background: linear-gradient(
+      color-mix(in srgb, var(--c-panel) 86%, transparent),
+      color-mix(in srgb, var(--c-panel) 86%, transparent)
+    ),
+    color-mix(in srgb, var(--c-bg) 92%, transparent);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+.as-instr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text);
+}
+
+.as-instr-close {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--c-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.as-instr-close:hover {
+  background: var(--c-hover);
+  color: var(--c-text);
+}
+
+.as-instr-tip {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--c-muted);
+}
+
+.as-instr-text {
+  flex: 1 1 auto;
+  width: 100%;
+  /* 占满面板剩余高度；min-height 兜底，窗口再小也留出能写几行的空间 */
+  min-height: 160px;
+  padding: 14px 16px;
+  /* 输入区做成一整块浅色圆角面板：--c-input 在暗色主题下和面板几乎同色，
+     看不出「这里能打字」，所以用文字色的极低透明度提亮一层 */
+  border-radius: 12px;
+  border: 1px solid var(--c-border);
+  background: color-mix(in srgb, var(--c-text) 7%, transparent);
+  color: var(--c-text);
+  font-size: 12.5px;
+  line-height: 1.85;
+  font-family: inherit;
+  resize: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.as-instr-text:hover {
+  background: color-mix(in srgb, var(--c-text) 9%, transparent);
+}
+
+.as-instr-text:focus {
+  outline: none;
+  background: color-mix(in srgb, var(--c-text) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-yellow) 65%, transparent);
+}
+
+.as-instr-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.as-instr-count {
+  font-size: 11px;
+  color: var(--c-muted);
 }
 
 .as-msg {
