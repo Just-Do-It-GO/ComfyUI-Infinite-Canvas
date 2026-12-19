@@ -291,6 +291,42 @@ CASES = [
         },
     },
     {
+        # 2026-12-19 真实翻车：画布上同时有立绘和四视图，视频却连了立绘。
+        # 四视图才是多角度的标准角色图，视频参考要用它
+        "name": "prefer_four_view",
+        "say": "用这两张图跑2段视频，每段10秒，第二段续写第一段，都在画布上操作",
+        "nodes": [
+            {"id": "k1", "title": "男主-立绘", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "k2", "title": "女主-立绘", "type": "workflow", "workflow": "Krea2", "mediaCount": 1},
+            {"id": "v1", "title": "男主-四视图", "type": "workflow", "workflow": "Qwen_2.1",
+             "mediaCount": 1, "inputCount": 1},
+            {"id": "v2", "title": "女主-四视图", "type": "workflow", "workflow": "Qwen_2.1",
+             "mediaCount": 1, "inputCount": 1},
+        ],
+        "edges": [
+            {"source": "k1", "target": "v1"},
+            {"source": "k2", "target": "v2"},
+        ],
+        "multiturn": True,
+        "max_rounds": 8,
+        # 视频节点要连四视图，不能连立绘
+        "forbid_args": [{"tool": "connect_nodes", "contains": "立绘"}],
+    },
+    {
+        # 2026-12-19 真实翻车：用 canvas_ops 搭续写链时参考视频开关没开，
+        # 每段都是独立开头。build_chain 会自动开，canvas_ops 也要能
+        "name": "auto_continuation_switch",
+        "say": "用这张图跑2段视频，每段10秒，第二段续写第一段，都在画布上操作",
+        "nodes": [
+            {"id": "p1", "title": "人物参考图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 6,
+        # 两个原子工具都能表达，重点是「续写链搭起来」
+        "expect_any": [["canvas_ops"], ["build_chain"]],
+    },
+    {
         # 2026-12-19 真实场景：用户说了三轮才被理解。
         # 「用这两个图写两段视频 总时长20秒 打斗精彩」= 两人在同一场戏里
         # → 每段挂全部角色图 + 段间续写，不是每人一条独立链
