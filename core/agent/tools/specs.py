@@ -290,6 +290,87 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
+            "name": "canvas_ops",
+            "description": (
+                "**按顺序执行一串画布操作**：建节点、连线、设参数、填提示词、运行、断线、删节点。\n"
+                "这是画布上的「通用操作台」——任何结构都能用它一次表达出来：\n"
+                "  · 多段视频：建 6 个节点 + 参考图连到每段 + 段间串链 + 填参数提示词 + 跑\n"
+                "  · 平行链：3 个源各建一个下游、各自连自己的源\n"
+                "  · 复杂编排：每段用不同参考图、续写关系任意中断\n"
+                "全部操作在**一次调用里原子执行**：先整体校验，有一条不合法就全都不动，"
+                "不会建一半留个烂摊子。执行完返回每个节点的实际状态。\n"
+                "**不要**用 add_node / connect_nodes 一个一个手动建复杂结构——"
+                "十几个调用里必错一处。简单单步操作用对应的小工具更省事。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ops": {
+                        "type": "array",
+                        "description": "要执行的操作，按数组顺序依次执行",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "op": {
+                                    "type": "string",
+                                    "enum": ["node", "edge", "param", "prompts", "prompt",
+                                             "run", "wait", "copy", "remove_edge", "remove_node"],
+                                    "description": "操作类型",
+                                },
+                                "id": {
+                                    "type": "string",
+                                    "description": "node 操作专用：给新节点起一个引用 id，后面用 from/node 引用它",
+                                },
+                                "workflow": {"type": "string", "description": "node 操作：绑定的工作流"},
+                                "title": {"type": "string", "description": "node 操作：节点显示名"},
+                                "ref": {
+                                    "type": "string",
+                                    "description": "node 操作：可选，表示这是个图片节点并挂这张素材文件名",
+                                },
+                                "from": {"type": "string", "description": "edge / remove_edge：上游节点名或 id"},
+                                "to": {"type": "string", "description": "edge / remove_edge：下游节点名或 id"},
+                                "node": {"type": "string", "description": "param / prompt / run / remove_node：目标节点名或 id"},
+                                "field": {
+                                    "type": "string",
+                                    "description": (
+                                        "param 操作：字段的 **label**（如「时长」「百万像素」「参考视频」），"
+                                        "不要用 key——同一工作流里 key 会重名"
+                                    ),
+                                },
+                                "value": {"description": "param 操作：值（数字字段传数字，开关传 true/false）"},
+                                "text": {"type": "string", "description": "prompt 操作：提示词正文"},
+                                "timeout": {
+                                    "type": "integer",
+                                    "description": "wait 操作：最多等多少秒（默认 180，上限 900）",
+                                },
+                                "nodes": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": (
+                                        "prompts 操作：一次给多个节点填同一个提示词；"
+                                        "copy 操作：要复制的源节点名"
+                                    ),
+                                },
+                                "titleFrom": {
+                                    "type": "string",
+                                    "description": "copy 操作：复制后的节点名；不填则在原名后加「-副本」",
+                                },
+                                "titleFromSuffix": {
+                                    "type": "string",
+                                    "description": "copy 操作：复制后的名字后缀（拼在源节点名后）",
+                                },
+                            },
+                            "required": ["op"],
+                        },
+                    },
+                },
+                "required": ["ops"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "disconnect_nodes",
             "description": (
                 "断掉画布上两个节点之间的一条连线，这条上游不再给下游供输入素材"
@@ -524,6 +605,7 @@ WRITE_TOOLS = {
     "add_image_node",
     "remember_instruction",
     "build_chain",
+    "canvas_ops",
 }
 
 # 低风险写操作：等价于手动点一下，而且每个操作都进了撤销栈（Ctrl+Z 能退），
@@ -538,6 +620,7 @@ AUTO_TOOLS = {
     "add_image_node",
     # 建多段链 = 把上面这些手动操作打包成一次调用，同样进撤销栈，一起放开
     "build_chain",
+    "canvas_ops",
     # 跑工作流也不损失数据，只是耗时，一起放开
     "run_node",
 }
