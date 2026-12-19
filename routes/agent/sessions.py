@@ -215,7 +215,10 @@ def _clean_trace(trace):
     _trace_note 压成一句话回填给模型，存全量只会把会话文件撑大。
     """
     cleaned = []
-    for step in (trace or [])[:12]:
+    # 以前只留 12 条：一次复杂编排（建 6 个节点 + 连线 + 跑）正好 12 条，
+    # 前面「建节点」全被截掉，排障时看到的是「只跑了 6 次 run_node」，
+    # 与实际（每个节点跑了两次）完全对不上
+    for step in (trace or [])[:40]:
         if not isinstance(step, dict):
             continue
         name = str(step.get("name") or "").strip()[:40]
@@ -228,7 +231,7 @@ def _clean_trace(trace):
         args = step.get("args")
         if isinstance(args, dict):
             kept = {}
-            for key, value in list(args.items())[:8]:
+            for key, value in list(args.items())[:12]:
                 name_key = str(key)[:40]
                 if not name_key:
                     continue
