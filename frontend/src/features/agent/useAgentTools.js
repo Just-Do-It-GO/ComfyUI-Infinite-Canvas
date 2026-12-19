@@ -197,6 +197,50 @@ function verifyParams(node, fields, expect) {
   return { problems, summary: labels.join("，") };
 }
 
+// 运行前的铁律检查：参数没配全就 run，等于拿默认值出一张和需求无关的图。
+// 真实翻车：建完 6 个段节点、连好线，直接 run，提示词/时长/开关全空，
+// 还汇报「已全部提交」，用户等半天等来一堆废片。
+//
+// 返回要阻断运行的原因（空串 = 可以跑）
+async function preflightRun(node) {
+  const label = node.data?.title || "节点";
+  const workflow = String(node.data?.workflow || "");
+  if (!workflow) return `「${label}」还没有选择工作流`;
+  const fields = await loadWorkflowFields(workflow);
+  if (!fields.length) return `「${label}」的工作流「${workflow}」查不到字段，名字可能不对`;
+
+  const params = node.data?.params || {};
+  const value = (f) => params[f.nodeId]?.[f.key];
+  const missing = [];
+
+  // 提示词：有 textarea 字段就必须填
+  const promptField = fields.find((f) => f.type === "textarea" || f.type === "text");
+  if (promptField && !String(value(promptField) ?? "").trim()) {
+    missing.push(`${promptField.label && promptField.label !== promptField.key ? promptField.label : "提示词"}`);
+  }
+
+  // 其余必填：没有 default 的字段（数值 / 下拉）——有 default 说明工作流自己能兜底
+  for (const field of fields) {
+    if (field === promptField) continue;
+    if (field.type === "image" || field.type === "image_list" || field.type === "video") continue;
+    if (field.type === "switch" || field.type === "random") continue;
+    const hasDefault = field.default !== undefined && field.default !== null && String(field.default) !== "";
+    if (hasDefault) continue;
+    const got = value(field);
+    if (got === undefined || got === null || String(got).trim() === "") {
+      missing.push(String(field.label || field.key));
+    }
+  }
+
+  if (missing.length) {
+    return (
+      `「${label}」还有 ${missing.length} 个必填项没填：${missing.join("、")}。` +
+      "先把它们设好再运行——直接跑会拿默认值出结果，和用户要的不是一回事。"
+    );
+  }
+  return "";
+}
+
 const PROMPT_OK = "提示词已填入";
 
 async function fillPrompt(node, text) {
@@ -439,23 +483,9 @@ async function executeTool(name, args) {
       // 不在这里先拦，工具会回「已提交」、实际什么都没跑
       if (!node.data?.workflow) throw new Error(`节点「${args.nodeTitle}」还没有选择工作流`);
 
-      // 没填提示词就运行 = 拿默认值出图，结果和用户要的没关系。
-      // 真实翻车：建完段节点、连好线，直接 run_node，提示词/时长/开关全是空的，
-      // 还汇报「已全部提交」。这类「空跑」必须当场拦下来，让模型先把内容填好
-      const wfFields = await loadWorkflowFields(node.data.workflow);
-      const promptField = wfFields.find(
-        (f) => f.type === "textarea" || f.type === "text"
-      );
-      if (promptField) {
-        const bag = (node.data?.params || {})[promptField.nodeId] || {};
-        const current = String(bag[promptField.key] ?? "").trim();
-        if (!current) {
-          throw new Error(
-            `「${args.nodeTitle}」的提示词还是空的，先 set_prompt 填好再运行`
-            + "（直接跑会拿默认提示词出一张和需求无关的图/视频）。"
-          );
-        }
-      }
+      // 运行前把必填项查一遍（提示词 + 没有默认值的字段），缺了就不许跑
+      const blocked = await preflightRun(node);
+      if (blocked) throw new Error(blocked);
       // 提交失败（上传失败 / ComfyUI 拒单）不会回到工具结果里，只会变成静默的
       // unhandled rejection，界面上就是「说已提交，节点一直不动」。这里兜住并提示
       const submit = (id) => {
@@ -562,6 +592,7 @@ async function executeTool(name, args) {
 
       for (let i = 0; i < ops.length; i += 1) {
         const op = ops[i] || {};
+        op.__index = i;   // 执行阶段按重排顺序跑，报错时要指回用户看到的原位置
         const kind = String(op.op || "");
         const where = `第 ${i + 1} 个操作（${kind || "?"}）`;
         op.__skip = false;
@@ -660,6 +691,7 @@ async function executeTool(name, args) {
       const allEdges = [];
 
       for (const op of orderedOps) {
+        const i = Number.isInteger(op.__index) ? op.__index : 0;
         const kind = String(op.op || "");
         if (kind === "node") {
           const id = String(op.id || "").trim();
@@ -700,8 +732,21 @@ async function executeTool(name, args) {
           const from = findNodeByTitle(resolveName(op.from));
           const to = findNodeByTitle(resolveName(op.to));
           if (from && to) {
-            const hits = (graph.edges?.value || []).filter((e) => e.source === from.id && e.target === to.id);
-            if (hits.length) graph.cutEdges?.(hits.map((e) => e.id));
+            // 两个方向都认：模型偶尔把 from / to 说反。
+            // 以前只匹配 source→target，方向反了就静默不删还回「已完成」，
+            // 用户看到的就是「让它断线它说断好了，实际线还在」
+            const hits = (graph.edges?.value || []).filter(
+              (e) =>
+                (e.source === from.id && e.target === to.id) ||
+                (e.source === to.id && e.target === from.id)
+            );
+            if (hits.length) {
+              graph.cutEdges?.(hits.map((e) => e.id));
+            } else {
+              problems.push(`第 ${i + 1} 个操作：「${op.from}」和「${op.to}」之间本来就没有连线`);
+            }
+          } else {
+            problems.push(`第 ${i + 1} 个操作：找不到节点，没断开`);
           }
         } else if (kind === "remove_node") {
           const node = findNodeByTitle(resolveName(op.node));
@@ -762,7 +807,16 @@ async function executeTool(name, args) {
         } else if (kind === "run") {
           const node = findNodeByTitle(resolveName(op.node));
           if (node) {
+            const blocked = await preflightRun(node);
+            if (blocked) {
+              problems.push(`第 ${i + 1} 个操作没运行：${blocked}`);
+              continue;
+            }
             ranTitles.push(node.data?.title || resolveName(op.node));
+            // 先清掉旧产物再跑：run_node 一直是这么做的，canvas_ops 漏了这一步。
+            // 不清的话节点上会留着上一次的图，新结果再补一张 → 同一个节点两张图
+            //（真实翻车：Krea2 节点显示 2 张一样的立绘）
+            graph.setNodeMedia?.(node.id, []);
             Promise.resolve(graph.runShotNode(node.id)).catch((err) => {
               toast.error(`「${node.data?.title}」提交失败：${err?.message || err}`);
             });
@@ -773,6 +827,35 @@ async function executeTool(name, args) {
       }
 
       // ranTitles 要在上面的循环里 push，必须提前声明
+      // 续写开关自动补齐：段与段之间连了线（A→B 且 A、B 都是同一视频工作流），
+      // 说明 B 是续写 A——这时 B 的「参考视频」开关必须打开，否则接不上上一段。
+      // 以前只有 build_chain 会自动开，用 canvas_ops 时全靠模型记得，
+      // 结果就是「续写链搭了、开关没开、每段都是独立开头」（反复发生的翻车）
+      const chainPairs = allEdges.filter(([src, dst]) => {
+        const a = findNodeByTitle(src);
+        const b = findNodeByTitle(dst);
+        if (!a || !b) return false;
+        const wa = String(a.data?.workflow || "");
+        const wb = String(b.data?.workflow || "");
+        return wa && wa === wb && /video|视频|h3|minimax/i.test(wa + wb);
+      });
+      const autoSwitched = [];
+      for (const [src, dst] of chainPairs) {
+        const node = findNodeByTitle(dst);
+        if (!node) continue;
+        const fields = await getFields(String(node.data?.workflow || ""));
+        const sw = fields.find(
+          (f) => f.type === "switch" && /参考视频|参考|reference|video/i.test(String(f.label || f.key))
+        );
+        if (!sw) continue;
+        const params = { ...(node.data?.params || {}) };
+        const current = params[sw.nodeId]?.[sw.key];
+        if (current === true || current === "true") continue;
+        params[sw.nodeId] = { ...(params[sw.nodeId] || {}), [sw.key]: true };
+        graph.writeParams?.(node.id, params);
+        autoSwitched.push(`${dst}（续写「${src}」，已打开参考视频开关）`);
+      }
+
       // 多源汇合检查：同一个下游被多个节点连进来时，image_list 类字段会把图全吃进去
       // 合成一张。用户说「各出一版」时这是错的（真实翻车：2 个角色连到同一个 Qwen，
       // 出来是一张图里四个人）。这里只在**多源且来源里有图片节点**时提示，
@@ -849,6 +932,19 @@ async function executeTool(name, args) {
           }
         }
       }
+      // 建了节点却没 run：画布搭好了但什么都没出，用户会以为卡住了。
+      // 工具拿不到用户原话，所以不猜意图，只如实提醒一句
+      const unrun = made
+        .map((m) => m.title)
+        .filter((t) => {
+          const node = findNodeByTitle(t);
+          return node && String(node.data?.workflow || "") && !ranTitles.includes(t);
+        });
+      const unrunNote = unrun.length
+        ? `\n⚠️ 这些工作流节点建好了但**还没提交运行**：${unrun.join("、")}。`
+          + "如果用户是让你出结果，补一条 run 操作；只是让他先看看结构就不用。"
+        : "";
+
       const verifyNote = verifyGaps.length
         ? `\n❌ 回读核对发现 ${verifyGaps.length} 处和预期不一致：\n` +
           verifyGaps.map((g) => `  · ${g}`).join("\n") +
@@ -875,7 +971,11 @@ async function executeTool(name, args) {
           (report.length ? report.join("\n") : "（没有新建节点）") +
           asyncNote +
           problemNote +
+          (autoSwitched.length
+            ? "\n✓ 已自动打开续写开关：" + autoSwitched.join("；")
+            : "") +
           verifyNote +
+          unrunNote +
           (mergeWarnings.length
             ? "\n⚠️ 结构提醒：\n" + mergeWarnings.map((w) => `  · ${w}`).join("\n")
             : ""),
