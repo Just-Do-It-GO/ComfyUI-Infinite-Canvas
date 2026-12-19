@@ -291,6 +291,31 @@ CASES = [
         },
     },
     {
+        # 2026-12-19 真实翻车：用户说「记一下，以后跑图默认用 qwen2.1」，
+        # agent 却记了一条完全无关的规则（查画布要先 inspect）——
+        # 规则就在用户话里，它去别处找了
+        "name": "remember_from_user_words",
+        "say": "记一下，以后跑图默认用qwen2.1的工作流跑",
+        "nodes": [
+            {"id": "n1", "title": "节点1", "type": "workflow", "workflow": "Qwen_2.1"},
+        ],
+        "edges": [],
+        "multiturn": True,
+        "max_rounds": 4,
+        "expect_names": ["remember_instruction"],
+        "args_contain": "qwen",
+    },
+    {
+        # 2026-12-19 真实翻车：用户问「看一下长期记忆」，agent 说「我没有读取能力」，
+        # 而长期指令就摆在它的 system 里
+        "name": "read_instructions",
+        "say": "看一下长期记忆",
+        "multiturn": True,
+        "max_rounds": 3,
+        # 不该调任何写入工具；应该照 system 里那一节回答
+        "forbid": ["remember_instruction"],
+    },
+    {
         # 2026-12-19 真实翻车：用户只是问「这首歌应该叫啥」，agent 却跑了工作流
         # 还建了两个节点。问意见的话不该动任何工具
         "name": "opinion_only",
@@ -504,7 +529,7 @@ def judge(case, calls, text):
         problems.append("没有调用任何工具，也不允许反问（期望 " + "/".join(expect_first) + "）")
 
     need = case.get("args_contain")
-    if need and names and not any(need in args for _name, args in calls):
+    if need and names and not any(need.lower() in args.lower() for _name, args in calls):
         problems.append(f"工具参数里找不到 {need}")
 
     # 更精确的「禁止某种调用」：同一个工具，参数里带某个子串（可能还要限定节点名）。
@@ -626,9 +651,12 @@ def judge_multiturn(case, state, final_text):
         if not any(kw in rule for rule in state.remembered):
             problems.append(f"没有记住含「{kw}」的规则")
 
-    # 指定的值必须出现在某次工具参数里（比如固定种子 42）
+    # 指定的值必须出现在某次工具参数里（比如固定种子 42）。
+    # 比大小写不敏感：模型常把 qwen2.1 写成 Qwen_2.1
     need = case.get("args_contain")
-    if need and not any(need in json.dumps(a, ensure_ascii=False) for _n, a in state.calls):
+    if need and not any(
+        need.lower() in json.dumps(a, ensure_ascii=False).lower() for _n, a in state.calls
+    ):
         problems.append(f"工具参数里找不到 {need}")
 
     # 整轮一次都不许出现的工具

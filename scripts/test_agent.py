@@ -889,7 +889,8 @@ class PromptTests(unittest.TestCase):
         # 返回 (messages, media)：media 是这次真正发出去的图，审核拦截时靠它定位
         messages, media = route_messages._build_messages(raw, cfg, False, None, [])
         self.assertEqual(messages[0]["role"], "system")
-        self.assertIn("画布是什么", messages[0]["content"])
+        # 画布层的基础说明已挪进内置技能 canvas-basics，这里验还在 system 里的核心段落
+        self.assertIn("画布上的对象", messages[0]["content"])
         assistant = [m for m in messages if m["role"] == "assistant"][0]
         self.assertIn("上一轮工具轨迹", assistant["content"])
         self.assertIn("generate(workflow=W)", assistant["content"])
@@ -904,7 +905,8 @@ class PromptTests(unittest.TestCase):
             [],
         )
         self.assertIn("你是 ComfyUI 无限画布内置的 AI 助手", messages[0]["content"])
-        self.assertIn("画布是什么", messages[0]["content"])
+        # 画布层的基础说明已挪进内置技能 canvas-basics，这里验还在 system 里的核心段落
+        self.assertIn("画布上的对象", messages[0]["content"])
 
     def test_attach_snapshot_in_place(self):
         route_state._canvas_snapshots["c1"] = {
