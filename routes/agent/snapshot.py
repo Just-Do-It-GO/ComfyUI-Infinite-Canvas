@@ -7,6 +7,38 @@ from aiohttp import web
 from .state import _DEFAULT_CANVAS, _count_of, _prune_snapshots, _snapshot_of
 
 
+# 每层最多保留多少个字段：参数很多的工作流也不会把快照撑爆
+_PARAM_LIMIT = 40
+
+
+def _flatten_params(raw):
+    """把 {nodeId: {key: value}} 展开成 {key: value}。
+
+    只取「能当一层键用」的标量值；长文本截断到 200 字（快照是给模型看的摘要，
+    完整内容用 inspect 拿）。同名 key 保留第一个并加后缀区分，避免互相覆盖。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    flat = {}
+    for _node_id, bag in raw.items():
+        if not isinstance(bag, dict):
+            # 老结构：直接就是 {key: value}
+            if not isinstance(bag, (list, dict)) and len(flat) < _PARAM_LIMIT:
+                flat[str(_node_id)] = str(bag)[:200]
+            continue
+        for key, value in bag.items():
+            if isinstance(value, (dict, list)):
+                continue
+            name = str(key)
+            # 同名 key（H3 的 value 既是提示词又是时长）加节点前缀区分
+            if name in flat:
+                name = f"{name}@{_node_id}"
+            if len(flat) >= _PARAM_LIMIT:
+                break
+            flat[name] = str(value)[:200]
+    return flat
+
+
 async def save_canvas_snapshot(request):
     try:
         payload = await request.json()
@@ -27,13 +59,11 @@ async def save_canvas_snapshot(request):
                 "type": str(node.get("type") or ""),
                 "title": str(data.get("title") or ""),
                 "workflow": str(data.get("workflow") or ""),
-                "params": {
-                    str(k): str(v)[:200]
-                    for k, v in (data.get("params") or {}).items()
-                    if not isinstance(v, (dict, list))
-                }
-                if isinstance(data.get("params"), dict)
-                else {},
+                # params 是两层结构 {底层节点id: {字段key: 值}}，下面那层是 dict。
+                # 以前只保留「值不是 dict/list」的键，等于把所有字段全过滤掉了——
+                # agent 每轮看到的 params 都是空的，于是反复「重填」用户已经填好的提示词，
+                # 还以为自己没填成功（2026-12-19 真实翻车，四轮都没纠正）
+                "params": _flatten_params(data.get("params")),
                 # 产物 / 输入素材数量：助手要知道节点有没有图，才能判断该跑谁、
                 # 会不会因为「已有产物」而派出多余的下游节点
                 "mediaCount": _count_of(data.get("mediaCount")),
