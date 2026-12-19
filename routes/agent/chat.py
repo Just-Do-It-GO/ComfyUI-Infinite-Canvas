@@ -12,6 +12,7 @@ from ...core import secret as _secret
 from ...core.agent import skills as _skills
 from ...core.agent import tools as _agent_tools
 from ...core.agent.prompt import NUDGE_PROMPT as _NUDGE_PROMPT
+from ...core.agent.prompt import RULE_NUDGE_PROMPT as _RULE_NUDGE_PROMPT
 from ...core.comfy import _abort_prompt, _comfy_base
 from ...core.settings import _load_settings
 from .messages import _build_messages, _real_usage_payload, _usage_payload
@@ -310,6 +311,92 @@ def _reply_needs_nudge(reply, raw_messages):
     return bool(_ACTION_RE.search(text)) or "?" in text or "？" in text
 
 
+# 用户这句话是不是在交代一条长期规则（「以后 / 每次 / 一律」+ 做什么）。
+# 注意「再」是时间顺序（先问再跑），不是「以后都」，不能当触发词
+_RULE_ASK_RE = re.compile(r"以后|今后|每次|一律|记忆|记住|记一下|记成|记下来")
+# 用户只是让「记一下」但没说记什么：要从上下文里找
+_BARE_REMEMBER_RE = re.compile(r"^(?:记一下|记成长期记忆|记成记忆|记下来|记住|记忆)[。！!.~～\s]*$")
+# 上一条用户消息本身就是一条规则（「以后 / 每次 / 一律 …」）
+_RULE_BODY_RE = re.compile(r"以后|今后|每次|一律|都要|必须")
+# 模型回的内容是不是在复述画布状态
+_CANVAS_ECHO_RE = re.compile(
+    r"画布(状态|上现在|现状|上有)|核对[了下].*画布|节点\s*[（(]?\d+|\d+\s*个节点|连线\s*\d+\s*条|已同步"
+)
+
+
+def _rule_from_context(raw_messages):
+    """用户只说「记一下」时，回看他最近几条消息，把那条规则原文捞出来。
+
+    2026-12-19 真实案例：用户先说「以后你改图之前明确一下我要改的是什么图」，
+    接着说「记成长期记忆」，agent 两条都没处理——它既没把前者认成规则，
+    也没在后者时回头去找内容。这一步由代码代劳，不再指望模型自己想起来。
+    """
+    users = [
+        m for m in raw_messages
+        if isinstance(m, dict) and m.get("role") == "user"
+    ]
+    if len(users) < 2:
+        return ""
+    # 最后一条是「记一下」本身，往前找最近那条像规则的
+    for item in reversed(users[:-1][-4:]):
+        text = str(item.get("content") or item.get("text") or "").strip()
+        if not text or _BARE_REMEMBER_RE.match(text):
+            continue
+        if _RULE_BODY_RE.search(text):
+            return text[:500]
+    return ""
+
+
+def _rule_ask_needs_remember(reply_text, raw_messages):
+    """用户这轮在交代 / 要求记录长期规则，模型却没调 remember_instruction。
+
+    比「答非所问」更强：只要用户的话是规则、或者用户明说「记一下」，
+    而这一轮根本没有 remember_instruction，就算没做到——
+    不管模型回的是画布状态、还是复述已有的规则，都不算完成任务。
+    """
+    last = next(
+        (m for m in reversed(raw_messages) if isinstance(m, dict) and m.get("role") == "user"),
+        None,
+    )
+    if not last:
+        return False
+    ask = str(last.get("content") or last.get("text") or "").strip()
+    if not ask:
+        return False
+    # 用户明说「记一下」：一定要记（内容从上下文里取）
+    if _BARE_REMEMBER_RE.match(ask):
+        return True
+    # 用户这轮就在交代规则：也要记
+    if _RULE_BODY_RE.search(ask) and len(ask) > 6:
+        return True
+    return False
+
+
+def _answer_misses_the_ask(reply_text, raw_messages):
+    """用户让记规则，模型却整段复述画布 —— 明显答非所问。
+
+    2026-12-18 真实案例：用户连说四遍「以后改图都用 qwen2.1 的工作流」，
+    agent 每轮都只回「画布状态已同步：5 个节点、2 条连线」，一条指令都没记。
+    这种回复又长又「像在回答」，普通的「只回寒暄」检查拦不住，需要单独判一次。
+    """
+    body = str(reply_text or "")
+    if len(body) < 20:
+        return False
+    last = next(
+        (m for m in reversed(raw_messages) if isinstance(m, dict) and m.get("role") == "user"),
+        None,
+    )
+    if not last:
+        return False
+    ask = str(last.get("content") or last.get("text") or "")
+    if not _RULE_ASK_RE.search(ask):
+        return False
+    # 回复里如果真提到「记住 / 长期指令 / 已记录」，说明至少回应了，不算跑偏
+    if re.search(r"记住|长期指令|已记录|已记下|remember_instruction", body):
+        return False
+    return bool(_CANVAS_ECHO_RE.search(body))
+
+
 async def stop_agent_task(request):
     """中断这张画布上正在跑的生成任务。
 
@@ -391,6 +478,13 @@ async def agent_chat(request):
     raw_messages = payload.get("messages")
     if not isinstance(raw_messages, list) or not raw_messages:
         return web.json_response({"error": "缺少 messages"}, status=400)
+    # 摘要压缩要自己再调一次上游：把解析好的连接信息回填进 cfg，
+    # 让 _build_messages 里的 _complete_once 不必再解一遍密文
+    cfg["base_url"] = base_url
+    cfg["api_key"] = api_key
+    cfg["model"] = model
+    # 长期指令随请求带下来（用户可能刚在设置里改过，不必等下一次重启）
+    cfg["instructions"] = str(_load_settings().get("agent_instructions") or "")
     # 当前画布 id：快照、挂起的工具都按它隔离，多标签页 / 多画布互不干扰
     canvas_id = str(payload.get("canvas") or _DEFAULT_CANVAS)[:120]
     # 让 inspect / generate 这些工具读到同一张画布的快照
@@ -720,14 +814,25 @@ async def agent_chat(request):
                         break
                     # 只回了寒暄就收尾时，把原话塞回历史提醒它重来一次，
                     # 否则用户明明让它跑工作流，界面上只留下一句「你好」
-                    if (
-                        not nudged
-                        and specs
-                        and _reply_needs_nudge(reply_text, raw_messages)
+                    # 该记规则却没记：这一轮就算回了别的也不算完成，优先纠正它
+                    need_rule = specs and _rule_ask_needs_remember(reply_text, raw_messages)
+                    if not nudged and specs and (
+                        need_rule
+                        or _reply_needs_nudge(reply_text, raw_messages)
+                        or _answer_misses_the_ask(reply_text, raw_messages)
                     ):
                         nudged = True
                         messages.append({"role": "assistant", "content": reply_text})
-                        messages.append({"role": "user", "content": _NUDGE_PROMPT})
+                        if need_rule:
+                            # 用户只说「记一下」时，把从上下文里捞出来的规则原文
+                            # 一起交给模型，它就不必再猜、也没理由反问了
+                            picked = _rule_from_context(raw_messages)
+                            body = _RULE_NUDGE_PROMPT
+                            if picked:
+                                body += f"\n要记的规则原文：「{picked}」"
+                            messages.append({"role": "user", "content": body})
+                        else:
+                            messages.append({"role": "user", "content": _NUDGE_PROMPT})
                         continue
                     break
 

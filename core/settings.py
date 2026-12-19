@@ -220,6 +220,9 @@ def _load_settings():
         "keymap": {"ts": 0, "overrides": {}},
         # AI 助手：多套服务商连接 + 默认模型（见 _clean_agent）
         "agent": _clean_agent(None),
+        # 长期指令：用户交代的「以后都这样做」的规则，作为永久上下文注入，
+        # 不参与历史压缩——对话摘要会失真，这类约定不能靠摘要记住
+        "agent_instructions": "",
         # 自定义背景透明度 / 亮度（百分比）
         "custom_bg_adjust": dict(_CUSTOM_BG_ADJUST_DEFAULTS),
         # 全局开关：常驻显存胶囊 / 连线流光（默认与旧 localStorage 版一致）
@@ -243,6 +246,7 @@ def _load_settings():
                 settings["workflow_order"] = [str(name) for name in order if name]
             settings["keymap"] = _clean_keymap(data.get("keymap"))
             settings["agent"] = _clean_agent(data.get("agent"))
+            settings["agent_instructions"] = str(data.get("agent_instructions") or "")[:20000]
             settings["custom_bg_adjust"] = _clean_bg_adjust(data.get("custom_bg_adjust"))
             settings["mem_pill"] = bool(data.get("mem_pill", False))
             settings["edge_flow"] = bool(data.get("edge_flow", True))
@@ -263,7 +267,7 @@ def _load_settings():
 
 def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=None,
                    custom_bg_adjust=None, mem_pill=None, edge_flow=None, theme=None,
-                   translate=None):
+                   translate=None, agent_instructions=None):
     settings = _load_settings()
     if workflow_order is not None:
         settings["workflow_order"] = [str(name) for name in workflow_order if name]
@@ -273,6 +277,8 @@ def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=No
         settings["keymap"] = _clean_keymap(keymap)
     if agent is not None:
         settings["agent"] = _clean_agent(agent)
+    if agent_instructions is not None:
+        settings["agent_instructions"] = str(agent_instructions or "")[:20000]
     if custom_bg_adjust is not None:
         settings["custom_bg_adjust"] = _clean_bg_adjust(custom_bg_adjust)
     if mem_pill is not None:

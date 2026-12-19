@@ -8,7 +8,9 @@ from ...core.agent import skills as _skills
 
 
 async def list_skills(request):
-    return web.json_response({"skills": _skills.list_skills()})
+    # 前端「选择技能」面板只要用户自己装的：内置的是 agent 的操作手册，
+    # 混进列表会挤占用户技能的版面，勾了还会让每轮上下文白白变长
+    return web.json_response({"skills": _skills.list_skills(include_builtin=False)})
 
 
 async def install_skill(request):

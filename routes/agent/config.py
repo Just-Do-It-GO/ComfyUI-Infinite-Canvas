@@ -58,6 +58,8 @@ def _config_payload():
             for provider in (agent.get("providers") or [])
         ],
         "default": dict(agent.get("default") or {}),
+        # 长期指令：整个 agent 共享的一份，不属于某个连接
+        "instructions": _load_settings().get("agent_instructions") or "",
     }
 
 
@@ -90,7 +92,11 @@ async def save_agent_config(request):
         providers.append(provider)
     if not providers:
         return web.json_response({"error": "至少保留一个连接"}, status=400)
-    _save_settings(agent={"providers": providers, "default": default})
+    kwargs = {"agent": {"providers": providers, "default": default}}
+    # 带了这个字段才覆盖：前端旧版本不带时不能把用户已存的长期指令清空
+    if isinstance(payload.get("instructions"), str):
+        kwargs["agent_instructions"] = payload["instructions"]
+    _save_settings(**kwargs)
     return web.json_response(_config_payload())
 
 

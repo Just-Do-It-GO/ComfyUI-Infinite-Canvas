@@ -68,6 +68,15 @@ def _skills_dir():
     return path
 
 
+def _builtin_skills_dir():
+    """随插件发布的内置技能目录（core/agent/builtin_skills/<id>/SKILL.md）。
+
+    画布操作类知识（改图流程、多段视频串链…）只在特定任务下需要，
+    常驻 system 会稀释注意力，做成技能按需 load_skill 更省也更准。
+    """
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_skills")
+
+
 def _safe_id(value):
     """技能 id 规整成安全目录名：保留中文，其它符号统一成 -"""
     text = str(value or "").strip().lower()
@@ -133,12 +142,17 @@ def _read_dir(path):
         return None
     meta, body = _parse_frontmatter(text)
     sid = os.path.basename(os.path.normpath(path))
+    # 内置技能是 agent 自己的操作手册，不是给用户勾选的知识包：
+    # 对前端接口隐藏，只出现在模型的技能清单里（按需 load_skill）
+    builtin_dir = os.path.normpath(_builtin_skills_dir())
+    is_builtin = os.path.normpath(os.path.dirname(os.path.normpath(path))).startswith(builtin_dir)
     return {
         "id": sid,
         "name": str(meta.get("name") or "").strip() or _first_heading(body) or sid,
         "description": str(meta.get("description") or "").strip() or _first_para(body),
         "body": body,
         "dir": path,
+        "builtin": is_builtin,
     }
 
 
@@ -148,6 +162,7 @@ def _public(skill):
         "id": skill["id"],
         "name": skill["name"],
         "description": skill["description"],
+        "builtin": bool(skill.get("builtin")),
     }
 
 
@@ -158,30 +173,46 @@ def _public(skill):
 _LIST_CACHE = {"stamp": None, "items": []}
 
 
-def list_skills():
-    """已装的技能，按名字排（名字一样再按 id，顺序必须稳定）"""
-    directory = _skills_dir()
-    try:
-        names = sorted(os.listdir(directory))
-    except OSError:
-        names = []
+def list_skills(include_builtin=True):
+    """已装的技能，按名字排（名字一样再按 id，顺序必须稳定）。
+
+    include_builtin=False 时只返回用户自己装的：前端「选择技能」面板走这条，
+    内置的画布操作手册不该混进用户的技能列表里当可勾选项。
+    """
     candidates = []
-    for name in names:
-        # .tmp- 是安装过程中的临时目录，不能当成技能露出来
-        if name.startswith(".") or name.startswith("_"):
-            continue
-        path = os.path.join(directory, name)
-        if not os.path.isdir(path):
-            continue
-        file_path = os.path.join(path, "SKILL.md")
+    # 两个来源：随插件内置的（跟着代码走，升级即更新）+ 用户自己装的（数据目录）。
+    # 用户目录优先：同名 id 以内置为准会挡住用户覆盖，所以这里用户目录先收
+    for directory in (_skills_dir(), _builtin_skills_dir()):
         try:
-            stat = os.stat(file_path)
+            names = sorted(os.listdir(directory))
         except OSError:
-            continue
-        candidates.append((path, stat.st_mtime_ns, stat.st_size))
+            names = []
+        for name in names:
+            # .tmp- 是安装过程中的临时目录，不能当成技能露出来
+            if name.startswith(".") or name.startswith("_"):
+                continue
+            path = os.path.join(directory, name)
+            if not os.path.isdir(path):
+                continue
+            file_path = os.path.join(path, "SKILL.md")
+            try:
+                stat = os.stat(file_path)
+            except OSError:
+                continue
+            # 用户目录里已经有同名技能时，内置的那份不重复收
+            if any(os.path.basename(exist[0]) == name for exist in candidates):
+                continue
+            candidates.append((path, stat.st_mtime_ns, stat.st_size))
     stamp = tuple(candidates)
+
+    def apply_filter(rows):
+        # 缓存命中也要过这个：否则第二次调用会把内置技能漏给前端
+        if not include_builtin:
+            return [item for item in rows if not item.get("builtin")]
+        return list(rows)
+
     if _LIST_CACHE["stamp"] == stamp:
-        return list(_LIST_CACHE["items"])
+        return apply_filter(_LIST_CACHE["items"])
     items = []
     for path, _mtime, _size in candidates:
         skill = _read_dir(path)
@@ -190,23 +221,35 @@ def list_skills():
         items.append(_public(skill))
     items = sorted(items, key=lambda item: (item["name"].lower(), item["id"]))
     _LIST_CACHE["stamp"] = stamp
+    # 缓存里留全量（模型侧要用），过滤放在返回处
     _LIST_CACHE["items"] = items
-    return list(items)
+    return apply_filter(items)
 
 
-def get_skill(skill_id):
+def get_skill(skill_id, include_builtin=True):
+    """按 id 取技能。include_builtin=False 只查用户目录。
+
+    管理类操作（看详情、改名、删除）必须走 False：内置技能的文件在插件目录里，
+    删了改了下一次升级就被覆盖，还会让 agent 的操作手册处于用户不知道的状态。
+    """
     sid = _safe_id(skill_id)
     if not sid:
         return None
-    path = os.path.join(_skills_dir(), sid)
-    if not os.path.isdir(path):
-        return None
-    return _read_dir(path)
+    directories = (_skills_dir(), _builtin_skills_dir()) if include_builtin else (_skills_dir(),)
+    # 用户目录优先，没有再找内置：和 list_skills 的「用户覆盖内置」保持一致
+    for directory in directories:
+        path = os.path.join(directory, sid)
+        if not os.path.isdir(path):
+            continue
+        skill = _read_dir(path)
+        if skill is not None:
+            return skill
+    return None
 
 
 def skill_detail(skill_id):
-    """管理界面用的详情：正文 + 目录里的文件清单"""
-    skill = get_skill(skill_id)
+    """管理界面用的详情：正文 + 目录里的文件清单（不含内置技能）"""
+    skill = get_skill(skill_id, include_builtin=False)
     if skill is None:
         return None
     detail = _public(skill)
@@ -238,9 +281,10 @@ def update_skill(skill_id, name=None):
     sid = _safe_id(skill_id)
     if not sid:
         return False, {"error": "缺少技能 id"}
-    skill = get_skill(sid)
+    skill = get_skill(sid, include_builtin=False)
     if skill is None or not skill.get("dir"):
-        return False, {"error": "技能不存在"}
+        # 内置技能也走这里：用户在面板上删不掉它，别让他以为改成功了
+        return False, {"error": "技能不存在，或是随插件内置的技能（不能改名）"}
     updates = {}
     if name is not None and str(name).strip():
         updates["name"] = str(name).strip()[:60]
@@ -293,11 +337,14 @@ def build_system(common, canvas, active=None):
         others.append(f"- {item['id']}：{desc[:120]}")
     if others:
         parts.append(
-            "# 其他可用技能\n"
-            "下面这些技能这次没有展开，需要时先用 load_skill（传 skill 和 file）"
-            "读它的 SKILL.md，再按里面提到的 references 逐个读。"
-            "用户这轮要写提示词 / 按某种规范出图，且清单里有相关技能时，"
-            "先 load_skill 读完再 generate，不要凭空写提示词：\n" + "\n".join(others)
+            "# 可用技能\n"
+            "下面这些是这次没展开的技能，需要时先用 load_skill（传 skill 和 file）读它的 SKILL.md，"
+            "再按里面提到的 references 逐个读。\n"
+            "**什么时候读**：任务确实复杂、步骤多、或者你拿不准该怎么做时才读"
+            "（比如多段串链、改图指代不清、要用提示词库里的收藏）。"
+            "**简单直接的操作不要读**——「跑一下这个节点」「把 A 连给 B」「画张图」这类"
+            "工具描述里已经写清楚了，先 load_skill 只会白花一轮。\n"
+            "技能里写的是这类任务的具体步骤和已知的坑：\n" + "\n".join(others)
         )
     if expanded:
         # 勾了的技能正文就在下面，模型还经常 load_skill 再读一遍，白多一轮

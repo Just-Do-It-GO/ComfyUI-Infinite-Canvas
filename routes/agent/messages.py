@@ -6,6 +6,8 @@
 """
 
 import json
+import re
+import urllib.request
 import os
 from collections import Counter
 
@@ -94,6 +96,214 @@ def _results_note(item):
 
 # 附件里允许进多模态消息的图片类型
 _IMAGE_MIME = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"}
+
+
+# 摘要压缩：把装不下预算的老历史压成一条摘要，而不是直接丢弃。
+# 和 DSH 的 compaction 同一思路（历史换成摘要 + 保留最近一段原文），
+# 只是这里同步做、不落盘，够用且不引入额外状态
+_SUMMARY_PROMPT = (
+    "把下面这段较早的对话压缩成简报，供后续继续使用。要求：\n"
+    "1. 用户明确交代过的**要求和偏好**（尤其「以后都……」「每次都……」这类长期规则）必须逐条保留，"
+    "不要改写成模糊描述；\n"
+    "2. 已经做出/确认的关键结论、用户否定过的做法，各用一句话记下；\n"
+    "3. 出现过的文件名、节点名、工作流名可以列出，但不要罗列全部；\n"
+    "4. 寒暄、重复确认、中间过程一律不写；\n"
+    "5. 只输出简报正文，不超过 400 字。"
+)
+
+
+def _summary_block(summary):
+    return (
+        "## 较早对话的摘要（原文已因长度被压缩，以下是保留要点）\n"
+        "用户接下来提到「之前说过的 / 一开始要求的 / 我刚才讲的」时，先在这份摘要里找答案。\n"
+        + str(summary).strip()
+    )
+
+
+def _complete_once(cfg, prompt):
+    """同步调一次上游做摘要。用标准库实现：_build_messages 是同步函数，
+    在这里 await aiohttp 会把调用方整条链路改成异步，代价远大于收益"""
+    base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
+    api_key = str(cfg.get("api_key") or "").strip()
+    model = str(cfg.get("model") or "").strip()
+    if not base_url or not model:
+        return ""
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.3,
+            "stream": False,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        base_url + "/chat/completions",
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}" if api_key else "",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = json.loads(response.read().decode("utf-8", "replace"))
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    content = (choices[0].get("message") or {}).get("content") or ""
+    return str(content).strip()[:4000]
+
+
+# 摘要缓存：key = 这一批被挤掉的消息的指纹。每轮都重新摘要既慢又费钱，
+# 而且同一段历史每轮摘要出来还不一样，会让前缀缓存失效
+_summary_cache = {}
+
+
+def _summarize_dropped(dropped, cfg):
+    """把被挤掉的历史压成摘要；失败就返回空串，调用方照常继续（不能因为摘要失败就不回答）"""
+    if not dropped:
+        return ""
+    fingerprint = hash(
+        "\n".join(
+            str(item.get("content") or "")[:200] for item in dropped[-20:]
+        )
+        + f"|{len(dropped)}"
+    )
+    cached = _summary_cache.get(fingerprint)
+    if cached:
+        return cached
+    # 摘要本身也调一次上游，所以要限制输入规模：太长的历史先粗剪
+    lines = []
+    used = 0
+    for item in dropped:
+        content = item.get("content")
+        text = content if isinstance(content, str) else "".join(
+            part.get("text", "") for part in content if part.get("type") == "text"
+        )
+        text = str(text or "").strip()
+        if not text:
+            # 纯图片消息也要留个痕，否则「用户发过一张图」这件事会消失
+            text = "（发了图片）" if isinstance(content, list) else ""
+        if not text:
+            continue
+        role = "用户" if item.get("role") == "user" else "助手"
+        line = f"{role}：{text}"
+        used += _estimate_tokens(line)
+        if used > 6000:
+            break
+        lines.append(line)
+    if not lines:
+        return ""
+    try:
+        summary = _complete_once(cfg, _SUMMARY_PROMPT + "\n\n---\n" + "\n".join(lines))
+    except Exception:
+        return ""
+    if summary:
+        # 只留最近 8 份：这是纯粹的加速缓存，不该无限增长
+        if len(_summary_cache) > 8:
+            _summary_cache.clear()
+        _summary_cache[fingerprint] = summary
+    return summary
+
+
+def _instructions_block(text):
+    """长期指令拼进 system 的固定区块。
+
+    为什么不放进历史：历史会被摘要压缩，摘要天然是有损的——「以后跑四视图都用我
+    提示词库里的那条」这种约定一旦被压成一句模糊的话，后面就再也不生效了。
+    挂在 system 里则每轮逐字重发，压缩永远碰不到它。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return ""
+    rules = [line.strip() for line in body.splitlines() if line.strip()]
+    numbered = "\n".join(f"{i + 1}. {rule}" for i, rule in enumerate(rules))
+    return (
+        f"\n\n## 用户长期指令（当前版本，共 {len(rules)} 条）\n"
+        "以下是用户明确交代过的规则，每次回答都要遵守；"
+        "和本次对话里的临时指令冲突时，以用户最新的明确指令为准，"
+        "但不要因为一轮对话就忘掉这些长期约定：\n"
+        + numbered
+        + "\n\n注意：**这一节就是长期指令的全部且最新的内容**。"
+        "对话历史里你之前列举过、复述过的指令版本一律作废"
+        "（用户随时会在设置里增删改），不要依据历史复述。"
+        "用户问「我的长期指令是什么 / 有几条」时，只照这一节回答。"
+    )
+
+
+# 历史里凡是「复述长期指令」的助手消息，注入前一律抹掉正文。
+# 原因：用户随时会在设置里增删改规则，而模型上一轮列举的旧版本还留在历史里；
+# 两个版本同时出现在上下文里时，模型会相信自己说过的话（真实案例：用户删掉一条后，
+# 模型仍然回答「你目前的长期指令有 2 条」，把已经删掉的规则复述了一遍）
+_INSTRUCTION_ECHO = re.compile(
+    r"长期指令|长期规则|你的指令|记住的规则|记住了以下|我会遵守以下",
+)
+
+_INSTRUCTION_ECHO_NOTE = "（这条回复是在复述当时的长期指令，内容已过期，此处省略）"
+
+
+def _drop_instruction_echo(text):
+    """助手消息如果主要是复述长期指令，正文换成一句占位说明。
+
+    只处理助手消息：用户自己说「以后都……」不能丢，那是信息来源。
+    判定看是否命中关键词且篇幅不长——长回复里顺带提一句「已按你的长期指令」不算复述，
+    整段删掉反而丢信息。
+    """
+    body = str(text or "").strip()
+    if not body:
+        return body
+    if not _INSTRUCTION_ECHO.search(body):
+        return body
+    # 判定「复述」而不是「顺带提一句」，看两点：
+    #   1) 有编号清单 —— 在列条目，基本就是复述指令清单
+    #   2) 通篇没有别的内容 —— 去掉跟指令相关的句子后几乎不剩东西
+    # 只凭「出现关键词 + 短」会把「已按长期指令执行，图生成好了」也误杀
+    numbered = len(re.findall(r"^\s*\d+[.、)]\s", body, re.MULTILINE))
+    if numbered >= 2:
+        return _INSTRUCTION_ECHO_NOTE
+    # 复述的标志是「把规则内容本身写出来」：带上引导冒号、或者把规则原文抄了一遍。
+    # 「已完成 / 已执行 / 已按…处理」这类是执行汇报，不构成复述，必须留着
+    if re.search(r"(长期指令|长期规则|你的指令|记住的规则)[^\n]{0,12}[:：]", body):
+        rest = [
+            line
+            for line in body.splitlines()
+            if line.strip() and not _INSTRUCTION_ECHO.search(line)
+        ]
+        if len("".join(rest).strip()) < 20:
+            return _INSTRUCTION_ECHO_NOTE
+    return body
+
+
+# 用户消息里交代长期规则时的特征：跨对话语气 + 在说「用什么跑」
+_USER_RULE = re.compile(r"以后|今后|每次|一律|默认|都(?:用|走|使用)|统一")
+_USER_RULE_OBJ = re.compile(r"工作流|提示词|比例|分辨率|时长|节点|命名|默认|都用|一律")
+
+
+def _drop_user_rule_statement(text):
+    """用户消息里「以后都……」的原文换成指路牌。
+
+    和助手复述不同，用户原话是信息来源——但它同样会过期：用户把「以后跑图用 Qwen_2.1」
+    改成 Krea2 之后，历史里那句原话还在，模型很可能照着旧的那句去跑。
+    所以这里不整条删除（那会把用户当时说的其他内容也丢掉），只把规则句换掉，
+    指向 system 里的当前版本。
+    """
+    body = str(text or "").strip()
+    if not body or not _USER_RULE.search(body):
+        return body
+    kept = []
+    replaced = 0
+    for line in body.splitlines():
+        rule_line = line.strip()
+        if rule_line and _USER_RULE.search(rule_line) and _USER_RULE_OBJ.search(rule_line):
+            replaced += 1
+            continue
+        kept.append(line)
+    if not replaced:
+        return body
+    rest = "\n".join(kept).strip()
+    note = "（这里原本有一句长期规则，内容可能已被用户更新，请以 system 的「用户长期指令」为准）"
+    return f"{rest}\n{note}".strip() if rest else note
 
 
 def _estimate_tokens(text):
@@ -185,7 +395,7 @@ def _usage_payload(messages, cfg, specs):
     }
 
 
-def _canvas_context(canvas_id=None):
+def _canvas_context(canvas_id=None, detailed=True):
     """把指定画布的快照转成注入提示词的文本。
     没上报时也要给一句：返回空串会让模型用"记忆"去回答画布上有哪些节点，
     于是出现「画布是空的」和实际不符的错"""
@@ -198,6 +408,16 @@ def _canvas_context(canvas_id=None):
     # 名单摘要放最前：模型最常犯的错是凭上一轮记忆断言「画布上有 / 没有某节点」，
     # 先给一份完整名单，再明确「名单外不存在」，把存在性判断钉死在快照上
     titles = [str(node.get("title") or node.get("id") or "") for node in nodes]
+    # 精简模式（用户这话跟画布无关）：只给一句总数，不给名单也不给参数。
+    # 完整快照有几百字，排在本轮提问旁边时模型会整轮复述画布、读漏真正的诉求
+    #（真实案例：用户连说四遍「以后改图都用 qwen2.1」，agent 每轮只回「画布状态已同步」）
+    if not detailed:
+        edge_n = len(data.get("edges") or [])
+        return (
+            f"画布上现在有 {len(titles)} 个节点"
+            + (f"、{edge_n} 条连线" if edge_n else "")
+            + "（这次没有展开细节）。需要节点名 / 工作流 / 参数时调用 inspect（targets 选 canvas）。"
+        )
     shown = "、".join(f"「{title}」" for title in titles[:40])
     more = f" 等 {len(titles)} 个" if len(titles) > 40 else ""
     lines = [
@@ -265,34 +485,55 @@ def _canvas_context(canvas_id=None):
     return "\n".join(lines)
 
 
-def _attach_snapshot(messages, canvas_ctx):
-    """把画布快照挂到本轮提问的前面。
+# 用户这句话是不是在问画布：命中才注入完整快照。
+# 「画布 / 节点 / 连线 / 素材 / 加到画布 / 摆上 / 删掉 / 重跑」这些词基本覆盖了
+# 需要看画布的场景；普通闲聊、问记忆、问能力时不需要整份节点清单
+_CANVAS_TOPIC = re.compile(
+    r"画布|节点|连线|连上|连给|断开|上游|下游|素材|摆上|放到画布|加到画布|"
+    r"重跑|跑一下|运行|第[一二三四五六七八九十\d]+张|这几个|那几[个张]",
+)
 
-    为什么不在 system 里：system + 工具 schema 是每次请求的公共前缀，服务商的
+
+def _needs_full_snapshot(text):
+    return bool(_CANVAS_TOPIC.search(str(text or "")))
+
+
+def _attach_snapshot(messages, canvas_ctx):
+    """把画布快照挂到本轮提问的**后面**。
+
+    为什么不进 system：system + 工具 schema 是每次请求的公共前缀，服务商的
     前缀缓存（KV cache）全靠它命中。快照每轮都在变，拼进 system 就等于从第一个
-    token 起就分叉，整场对话的缓存全废——长对话下既费钱又拖首字。
+    token 起就分叉，整场对话的缓存全废。
     为什么不单独插一条 user：会和真正的提问连成两条 user，部分服务商不接受
-    角色不交替。挂在本轮提问正文前最稳：角色不变，历史部分逐字不变。
+    角色不交替。
+
+    **顺序很重要**：用户的问题要排在快照前面。以前是「快照 + 提问」，
+    几百字的节点清单顶在最前，模型整轮都在复述画布状态，
+    把用户真正的要求读漏了（2026-12-19 真实案例：用户连说四遍
+    「以后改图都用 qwen2.1 的工作流」，agent 每轮只回「画布状态已同步」）。
     """
     if not canvas_ctx:
         return
     block = (
-        "以下是画布快照（前端在你回答之前刚刚上报，以此为准；"
-        "回答「画布上有哪些节点」时不要凭上一轮的记忆推断，"
-        "只有需要参数细节或素材时才调用工具）：\n" + canvas_ctx
+        "\n\n---\n（附：画布快照，前端在你回答前刚上报。"
+        "回答画布相关问题以此为准，不要凭上一轮记忆推断）\n" + canvas_ctx
     )
     last = messages[-1] if messages else None
-    # 正常情况：最后一条就是本轮提问
+    # 正常情况：最后一条就是本轮提问 —— 追问在正文之后追加
     if last and last.get("role") == "user":
         content = last.get("content")
         if isinstance(content, list):
-            # 视觉消息：正文是 [{type:text}, {type:image_url}…]，插在最前面
-            last["content"] = [{"type": "text", "text": block}] + content
+            # 视觉消息：正文是 [{type:text}, {type:image_url}…]，接在第一段文本后面
+            head = content[0] if content and content[0].get("type") == "text" else None
+            if head:
+                head["text"] = str(head.get("text") or "") + block
+            else:
+                content.insert(0, {"type": "text", "text": block.strip()})
         else:
-            last["content"] = block + "\n\n" + str(content or "")
+            last["content"] = str(content or "") + block
         return
     # 本轮没有 user 消息（只有附件且没开视觉）：补一条，别让快照丢掉
-    messages.append({"role": "user", "content": block})
+    messages.append({"role": "user", "content": block.strip()})
 
 
 def _image_paths_of(item):
@@ -436,15 +677,30 @@ def _build_messages(
     system = _skills.build_system(
         _AGENT_COMMON_PROMPT, _AGENT_CANVAS_PROMPT, active_skills or []
     )
-    canvas_ctx = _canvas_context(canvas_id)
+    # 长期指令：用户交代的「以后都这样做」的规则。挂在 system 里、不参与任何裁剪——
+    # 历史会被摘要压缩，摘要会失真，这类约定不能靠摘要记住
+    instructions = str(cfg.get("instructions") or "").strip()
+    if instructions:
+        system = system + _instructions_block(instructions)
+    # 这一轮用户是不是在问画布：相关才给完整快照，否则只报一句总数。
+    # 判断依据是本轮最后一条 user 消息——历史里提过画布不代表这次也要看
+    latest_ask = ""
+    for candidate in reversed(raw_messages or []):
+        if isinstance(candidate, dict) and str(candidate.get("role") or "user") == "user":
+            latest_ask = str(candidate.get("content") or candidate.get("text") or "")
+            break
+    canvas_ctx = _canvas_context(canvas_id, detailed=_needs_full_snapshot(latest_ask))
     messages = [{"role": "system", "content": system}]
+    # 不再按「最近 N 轮」截断：轮数是个拍脑袋的数（10 轮能把一条长期要求冲掉，
+    # 100 轮又能一次撑爆窗口）。改成只按 token 预算装填，装不下才截断，
+    # 真正该压缩的时机交给 _compact_history
     turns = int(cfg.get("context_turns", 10))
     # 上游明确拒绝过的图（按会话记）：不整条消息丢，只把图摘掉留文字——
     # 一条「看看这张图」的提问被整条删掉，模型会以为用户什么都没说
     skip_images = skip_images or set()
     history = []
     media = []
-    for item in raw_messages[-turns * 2:]:
+    for item in raw_messages:
         if not isinstance(item, dict):
             continue
         role = str(item.get("role", "user"))
@@ -459,7 +715,8 @@ def _build_messages(
         text = str(item.get("content") or item.get("text") or "")[:20000]
         # 上一轮的工具轨迹：附在助手消息末尾，模型下一轮才知道自己做过什么
         if role == "assistant":
-            text = text[:20000] + _results_note(item) + _trace_note(item)
+            # 复述过的长期指令版本已经过期：抹掉正文，避免和 system 里的当前版本打架
+            text = _drop_instruction_echo(text[:20000]) + _results_note(item) + _trace_note(item)
         # 图片附件：只在启用视觉模型时带上，且只带用户消息里的
         vision_images = []
         files = []
@@ -474,6 +731,9 @@ def _build_messages(
                 media.append({"slot": image_slot(item, index), "name": name, "dataUrl": url})
         text = _with_names(text, files, vision_images)
         text = _with_attachments(text, item)
+        # 用户交代过的长期规则原文会过期：换成指向 system 当前版本的说明
+        if role == "user":
+            text = _drop_user_rule_statement(text)
         if not text and not vision_images:
             continue
         if vision_images:
@@ -503,7 +763,16 @@ def _build_messages(
             break
         used += cost
         kept.append(item)
-    messages.extend(reversed(kept))
+    kept.reverse()
+    # 被预算挤掉的那一段不是直接丢：交给模型压成一条摘要挂在历史最前面。
+    # 纯截断的代价是「用户之前交代过什么」永久消失（真实案例：用户第 40 轮说
+    # 「以后跑四视图都用我提示词库」，中间问了 11 次「你好」，回头那条要求就没了）
+    dropped_count = len(history) - len(kept)
+    if dropped_count > 0:
+        summary = _summarize_dropped(history[:dropped_count], cfg)
+        if summary:
+            messages.append({"role": "system", "content": _summary_block(summary)})
+    messages.extend(kept)
     _attach_snapshot(messages, canvas_ctx)
     # 预算裁剪是从最旧的消息往前砍的，所以真正发出去的一定是 media 的尾部；
     # 只报这一部分，调用方拿它反查「被拒的是哪几张图」才不会指错
