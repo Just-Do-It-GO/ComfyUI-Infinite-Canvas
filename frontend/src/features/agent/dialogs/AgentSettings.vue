@@ -1441,16 +1441,14 @@ async function save() {
   line-height: 1.85;
   font-family: inherit;
   resize: none;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.as-instr-text:hover {
-  background: color-mix(in srgb, var(--c-text) 9%, transparent);
+  /* 不要给输入框做 hover 变色：鼠标划过时整块底色跳一下，看起来像面板在抖。
+     只保留 focus 的状态变化 */
+  transition: border-color 0.15s ease;
 }
 
 .as-instr-text:focus {
   outline: none;
-  background: color-mix(in srgb, var(--c-text) 10%, transparent);
+  /* 底色保持不动，只用边框表示「正在这里输入」，避免点击时整块闪一下 */
   border-color: color-mix(in srgb, var(--accent-yellow) 65%, transparent);
 }
 
