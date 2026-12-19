@@ -731,8 +731,11 @@ def _build_messages(
                 media.append({"slot": image_slot(item, index), "name": name, "dataUrl": url})
         text = _with_names(text, files, vision_images)
         text = _with_attachments(text, item)
-        # 用户交代过的长期规则原文会过期：换成指向 system 当前版本的说明
-        if role == "user":
+        # 用户交代过的长期规则原文会过期：换成指向 system 当前版本的说明。
+        # **但本轮这句绝不能动**——用户说「记一下，以后跑图默认用 X」时，
+        # 规则正文就在这句话里；把它替换掉，模型就只能回「规则正文被省略了」
+        # （2026-12-19 真实翻车：agent 连续三轮说看不到规则内容，用户以为它坏了）
+        if role == "user" and text != latest_ask:
             text = _drop_user_rule_statement(text)
         if not text and not vision_images:
             continue
