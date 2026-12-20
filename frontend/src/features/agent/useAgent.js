@@ -459,6 +459,11 @@ export function itemsFromResultRefs(refs) {
     .map((ref) => ({
       name: ref.name || ref.filename,
       filename: ref.filename,
+      // subfolder / type 必须带上：调用方会再拿这个对象算一次 url，
+      // 少一个字段就是另一条路径（视频都在 output/video/ 下，丢了 subfolder
+      // 直接 404，刷新页面才正常 —— 2026-12-20 实测）
+      subfolder: ref.subfolder || "",
+      type: ref.type || "output",
       kind: ref.kind || "image",
       url: viewUrlOf(ref),
       thumbUrl: thumbUrlOf(ref),
