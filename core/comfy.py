@@ -100,6 +100,10 @@ async def _wait_outputs(session, origin, prompt_id, timeout=180, cancel=None, on
                     "先 inspect（targets 选 workflow）核对这次填的字段值，改参数再跑；"
                     "仍失败就如实告诉用户去 ComfyUI 界面看这次任务的报错",
                 }
+            # 注意：任务记录里出现 outputs 时文件已经写完（SaveVideo / SaveImage
+            # 都是 execute 里落盘后才返回），不需要再探文件可读性。
+            # 要是前端拿到结果立刻 404，先查 /view 的 subfolder 参数
+            # （2026-12-20 就是这么丢的），而不是怀疑「还没写完」
             if status.get("status_str") == "success" or status.get("completed") or entry.get("outputs"):
                 return {"status": "done", "outputs": entry.get("outputs") or {}}
         # 队列位置每 3 秒探一次：/queue 会返回整条队列，探太勤没意义
