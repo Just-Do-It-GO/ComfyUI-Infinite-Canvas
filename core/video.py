@@ -203,15 +203,28 @@ def _probe_video(src_path):
 def _decode_frames(src_path, times):
     """按给定时间点解码出 PIL 图片，返回 [(时间戳, image), ...]。
 
-    每个时间点单独 seek 一次。PyAV 的 seek 只能落到关键帧，所以往前退 0.5 秒
-    再往后解码到目标时刻——直接 seek 会拿到几百毫秒之前的画面。
+    **顺序解码一次全片，按 pts 挑帧**，不做逐点 seek。
+
+    为什么不 seek（2026-12-20 实测翻车）：
+      container.seek() 的 offset 单位跟 stream.time_base 绑在一起，而不是
+      微秒。这个视频的 time_base 是 1/12288，传 seek(int(秒 * 1e6)) 进去
+      等于让它跳到几万秒之后——要么落回开头附近，要么停在某个关键帧，
+      结果 12 次 seek 拿到的是同一帧（宫格里整片定格，和原片完全对不上）。
+      更稳的是老老实实解一遍：10 秒 24fps 才 243 帧，比 12 次 seek 还快。
+
+    返回的帧可能少于 times（视频比预期短 / 解码出错），调用方按缺帧处理。
     """
     try:
         import av  # noqa: F401
     except Exception as exc:
         raise RuntimeError(f"抽帧需要 PyAV（pip install av）：{exc}")
 
+    targets = sorted({round(float(t), 3) for t in times})
+    if not targets:
+        return []
+
     frames = []
+    cursor = 0
     with av.open(src_path) as container:
         streams = [s for s in container.streams if s.type == "video"]
         if not streams:
@@ -219,31 +232,22 @@ def _decode_frames(src_path, times):
         stream = streams[0]
         base = float(stream.time_base or 0) or 0.0
 
-        for target in times:
-            seek_to = max(0.0, target - 0.5)
-            try:
-                container.seek(int(seek_to * 1e6), stream=stream, backward=True)
-            except Exception:
-                # 容器不支持 seek：跳过这一段，别让整批失败
+        for frame in container.decode(stream):
+            if cursor >= len(targets):
+                break
+            if frame.pts is None:
                 continue
-
-            picked = None
-            for frame in container.decode(stream):
-                if frame.pts is None:
-                    picked = frame
-                    break
-                pts = float(frame.pts) * base
-                if pts + 1e-3 >= target:
-                    picked = frame
-                    break
-            if picked is None:
-                continue
-            try:
-                image = picked.to_image()
-            except Exception:
-                continue
-            if image is not None:
-                frames.append((target, image))
+            pts = float(frame.pts) * base
+            # 取「pts 到达目标时刻的第一帧」：和逐点 seek 时 pts >= target 的
+            # 判据一致，只是这里沿时间轴一路推过去
+            while cursor < len(targets) and pts + 1e-3 >= targets[cursor]:
+                try:
+                    image = frame.to_image()
+                except Exception:
+                    image = None
+                if image is not None:
+                    frames.append((targets[cursor], image))
+                cursor += 1
         return frames
 
 
