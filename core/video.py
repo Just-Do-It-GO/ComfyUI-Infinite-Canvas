@@ -289,9 +289,12 @@ def _font(size):
     """优先用系统里的粗体无衬线字体；一个都没有就退回 PIL 内置"""
     from PIL import ImageFont
 
+    # 带中文字形的排前面：DejaVu 这类西文字体命中后，中文会被画成方块
     for candidate in (
+        "NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc", "msyhbd.ttc",
+        "msyh.ttc", "simhei.ttf", "PingFang.ttc", "Hiragino Sans GB.ttc",
+        "Arial Unicode.ttf",
         "DejaVuSans-Bold.ttf", "Arial Bold.ttf", "Arial.ttf", "Helvetica.ttc",
-        "NotoSansCJK-Bold.ttc", "msyhbd.ttc", "msyh.ttc", "simhei.ttf",
     ):
         try:
             return ImageFont.truetype(candidate, size)
@@ -350,7 +353,7 @@ def _video_grid(frames, cell_w=_CELL_SIZE, part=1, total_parts=1, caption=""):
 
 
 def _draw_caption(canvas, x, y, width, height, text):
-    """顶部标题带：深灰底 + 白字，写「第 1/2 片 · 0.0s–4.5s」"""
+    """顶部标题带：深灰底 + 白字，写「1/2 · 0.0s-4.5s」（纯 ASCII，见调用处说明）"""
     from PIL import ImageDraw
 
     draw = ImageDraw.Draw(canvas)
@@ -496,9 +499,11 @@ def _grid_for_video(src_path, interval=DEFAULT_INTERVAL, start=None, end=None,
                 continue
             caption = ""
             if total > 1:
+                # 纯 ASCII：宫格图是在服务器上渲染的，容器里通常只有 DejaVu
+                # 这类西文字体，写「第 N/M 片」会渲染成方块（2026-12-20 实测）
                 caption = (
-                    f"第 {index + 1}/{total} 片 · "
-                    f"{_format_time(picked[0][0])}–{_format_time(picked[-1][0])}"
+                    f"{index + 1}/{total}  "
+                    f"{_format_time(picked[0][0])}-{_format_time(picked[-1][0])}"
                 )
             canvas = _video_grid(picked, part=index + 1, total_parts=total, caption=caption)
             if canvas is None:
@@ -519,7 +524,7 @@ def _grid_for_video(src_path, interval=DEFAULT_INTERVAL, start=None, end=None,
             width, height = image.size
         caption = ""
         if total > 1:
-            caption = f"第 {index + 1}/{total} 片 · {_format_time(chunk[0])}–{_format_time(chunk[-1])}"
+            caption = f"{index + 1}/{total}  {_format_time(chunk[0])}-{_format_time(chunk[-1])}"
         grids.append({
             "gridPath": dest,
             "width": width,
