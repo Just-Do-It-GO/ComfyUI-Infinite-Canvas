@@ -53,6 +53,33 @@ def _media_brief(value):
     return f"{len(names)} 个：{shown}{more}"
 
 
+# 没配名字的字段按类型给一个可读名。
+# 不能拿 key 顶替：key 往往是 value / file / image_paths 这种通用词，
+# 一个工作流里两个节点同时用 value 是常事（MiniMax_H3_Ref 的提示词和时长
+# 都是 value），顶替之后两个字段都叫「value」，模型按名字填参数就会写错位置
+# ——2026-12-20 真实翻车：「跑 5 秒的视频」把 5 写进了提示词。
+_PLACEHOLDER_LABELS = {
+    "textarea": "提示词",
+    "text": "提示词",
+    "image": "参考图",
+    "image_list": "参考图",
+    "video": "参考视频",
+    "audio": "参考音频",
+}
+
+
+def _display_label(field):
+    """字段对模型显示的名字：配置的名字优先，没配置时按类型推断"""
+    label = field.get("label")
+    if label:
+        return label
+    kind = str(field.get("type") or "")
+    placeholder = _PLACEHOLDER_LABELS.get(kind)
+    if placeholder:
+        return placeholder
+    return field.get("key") or ""
+
+
 def _field_brief(field, workflow):
     """给模型看的一个字段：名字、类型、可选值，以及媒体字段当前挂了什么。
 
@@ -63,9 +90,9 @@ def _field_brief(field, workflow):
     brief = {
         "key": field.get("key"),
         "type": field_type,
-        # 画布上常把标签配成空串（图片列表有固定位置，不需要名字），
-        # 对模型来说空标签等于没信息，退回用 key
-        "label": field.get("label") or field.get("key"),
+        # 画布上常把标签配成空串（提示词、图片列表有固定位置，不需要名字）。
+        # 给模型看的时候按类型编一个好认的名字，别退回 key
+        "label": _display_label(field),
     }
     if field_type == "select" and field.get("options"):
         brief["options"] = [str(o)[:120] for o in field["options"][:_SELECT_MAX_OPTIONS]]

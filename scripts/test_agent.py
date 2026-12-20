@@ -1171,6 +1171,62 @@ class SessionTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- 前后端字段契约
+class DupFieldNameTests(unittest.TestCase):
+    """同一个工作流里两个字段共用 key 时，别把值填错位置。
+
+    2026-12-20 真实翻车：MiniMax_H3_Ref 的提示词（节点 324，textarea）和
+    时长（节点 147:132，number）都叫 value，用户说「跑一段 5 秒的视频」，
+    5 被写进了提示词。
+    """
+
+    H3 = [
+        {"nodeId": "324", "key": "value", "type": "textarea", "label": ""},
+        {"nodeId": "147:132", "key": "value", "type": "number", "label": "时长"},
+        {"nodeId": "147:115", "key": "megapixels", "type": "number", "label": "百万像素"},
+        {"nodeId": "332", "key": "file", "type": "video", "label": "file"},
+    ]
+
+    def setUp(self):
+        self.pick = importlib.import_module("infcanvas.core.agent.tools.generate")._pick_param_field
+        self.display = importlib.import_module("infcanvas.core.agent.tools.read")._display_label
+
+    def test_empty_label_gets_readable_name(self):
+        """没配名字的字段对模型显示成「提示词 / 参考图」，不是拿 key 顶替"""
+        prompt = {"nodeId": "324", "key": "value", "type": "textarea", "label": ""}
+        image = {"nodeId": "315", "key": "image_paths", "type": "image_list", "label": ""}
+        self.assertEqual(self.display(prompt), "提示词")
+        self.assertEqual(self.display(image), "参考图")
+        # 配过名字的原样用
+        self.assertEqual(self.display(self.H3[1]), "时长")
+
+    def test_number_goes_to_number_field(self):
+        """5 / "5" / "5秒" 都该落到「时长」而不是提示词"""
+        for value in (5, 5.0, "5", "5秒", "5 秒", "1.5s"):
+            field = self.pick(self.H3, "value", value)
+            self.assertIsInstance(field, dict)
+            self.assertEqual(field["nodeId"], "147:132", f"{value!r} 应该落到时长")
+
+    def test_text_goes_to_prompt(self):
+        field = self.pick(self.H3, "value", "赛博朋克雨夜武士")
+        self.assertEqual(field["nodeId"], "324")
+
+    def test_label_lookup_still_works(self):
+        self.assertEqual(self.pick(self.H3, "时长", 5)["nodeId"], "147:132")
+        self.assertEqual(self.pick(self.H3, "提示词", "abc")["nodeId"], "324")
+        self.assertEqual(self.pick(self.H3, "megapixels", 0.2)["nodeId"], "147:115")
+
+    def test_same_type_ambiguity_is_reported(self):
+        """两个同类型又都没名字的字段：分不清就交回去报错，不能猜"""
+        ace = [
+            {"nodeId": "2", "key": "value", "type": "textarea", "label": ""},
+            {"nodeId": "3", "key": "value", "type": "textarea", "label": ""},
+        ]
+        field = self.pick(ace, "value", "歌词")
+        self.assertIsInstance(field, dict)
+        self.assertIn("__ambiguous__", field)
+        self.assertEqual(len(field["__ambiguous__"]), 2)
+
+
 class FieldContractTests(unittest.TestCase):
     """前端落盘的字段必须被后端白名单接住。
 

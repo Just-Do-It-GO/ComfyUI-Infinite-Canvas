@@ -8,11 +8,13 @@ import asyncio
 import inspect
 import json
 import random
+import re
 import time
 import uuid
 
 from ...workflows import _list_workflows
 from .fields import _fit_field_value
+from .read import _display_label
 
 
 # 模型猜图片字段名时最常写的几个词
@@ -75,6 +77,74 @@ def _pick_prompt_field(fields):
 
 # 采样进度最小推送间隔：ComfyUI 每一步都发一帧，原样转成 SSE 会把流刷爆
 _PROGRESS_MIN_INTERVAL = 0.4
+
+
+def _pick_param_field(fields, key, value):
+    """按名字找字段；同名的有多个时按值的类型挑一个。
+
+    一个工作流里两个字段共用 key 是常事：MiniMax_H3_Ref 的提示词（324，textarea）
+    和时长（147:132，number）都叫 value。以前这里用 next() 取第一个命中，
+    「跑 5 秒的视频」把 5 写进了提示词（2026-12-20 真实翻车）。
+
+    现在：
+      1. 只有一个候选 → 直接用
+      2. 多个候选 → 按值的类型挑（数字找 number，字符串找 text，布尔找 switch）
+      3. 挑不出来 → 返回 None，让调用方如实报错，不要猜
+    """
+    probe = str(key or "").strip()
+    if not probe:
+        return None
+    # 名字可以是字段 key，也可以是界面上显示的名字（含派生的「提示词」这类）
+    candidates = [
+        f for f in fields
+        if f.get("key") == probe or f.get("label") == probe or _display_label(f) == probe
+    ]
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    kind = _value_kind(value)
+    typed = [f for f in candidates if _field_accepts(f, kind, value)]
+    if len(typed) == 1:
+        return typed[0]
+    # 挑不出来就把候选交回去，调用方带着它们报错
+    return {"__ambiguous__": candidates}
+
+
+# 「5秒」「1.5 秒」「0.2」这种：数字打头、后面只跟单位或空白。
+# 用户在对话里说「5 秒的视频」，模型照抄「5秒」传进来是常事，
+# 不能因为不是纯数字就当成文本塞进提示词
+_NUMBER_WITH_UNIT = re.compile(
+    r"^[\s]*[-+]?\d+(?:\.\d+)?[\s]*(?:秒|s|sec|seconds?|毫秒|ms)?[\s]*$",
+    re.IGNORECASE,
+)
+
+
+def _value_kind(value):
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return "text"
+        if _NUMBER_WITH_UNIT.match(text):
+            return "number"
+        return "text"
+    return "other"
+
+
+def _field_accepts(field, kind, value):
+    field_type = str(field.get("type") or "")
+    if kind == "bool":
+        return field_type == "switch"
+    if kind == "number":
+        return field_type in ("number", "slider", "random", "select")
+    if kind == "text":
+        return field_type in ("text", "textarea", "select")
+    return False
 
 
 def _detail_of(fields, params, ignored):
@@ -416,7 +486,19 @@ async def exec_generate(
     explicit = set()
     if isinstance(extra, dict):
         for key, value in extra.items():
-            field = next((f for f in fields if f["key"] == key or f["label"] == key), None)
+            field = _pick_param_field(fields, key, value)
+            if isinstance(field, dict) and "__ambiguous__" in field:
+                # 同名多个字段、值类型也分不开：如实报错，让模型换用字段的真实名字
+                rows = "、".join(
+                    f"{_display_label(f)}（节点 {f.get('nodeId')}，{f.get('type')}）"
+                    for f in field["__ambiguous__"]
+                )
+                return False, {
+                    "error": (
+                        f"「{key}」在工作流「{name}」里对应多个字段：{rows}。"
+                        "请改用上面括号里的字段名重新提交，不要传这个含糊的名字。"
+                    )
+                }
             if not field:
                 # 模型想填「图片」却猜错了字段名（image / image_path / reference_image…）：
                 # 静默忽略会退化成纯文生图，跑出一张和参考图无关的图，用户白等几十秒。
