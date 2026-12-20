@@ -30,6 +30,15 @@
   <div v-for="(res, ri) in msg.results || []" :key="`res-${ri}`" class="ap-gen">
     <div class="ap-gen-head">
       <span class="ap-gen-name">{{ res.label || res.workflow || "生成结果" }}</span>
+      <!-- 文件名统一跟在标题后面：视频卡底部被播放条占住、多图时格子又放不下，
+           两条路径都显示不出文件名。放在标题行后，图片 / 视频 / 音频 / 文本
+           的位置完全一致，不用到卡片各处去找。
+           多产物时格子是扇形堆叠，标题只写数量，具体名字在 title 里 -->
+      <span
+        v-if="fileLabelOf(res)"
+        class="ap-gen-filetag"
+        :title="fileNamesOf(res)"
+      >{{ fileLabelOf(res) }}</span>
       <!-- 折叠开关：紧跟标题（反推 / 打标这类文本产物经常几千字，整块铺满对话）。
            状态存在 res.textOpen 里随消息落盘，刷新后保持用户上次的选择 -->
       <button
@@ -65,25 +74,20 @@
         >
           {{ detailOpen[ri] ? "收起明细" : "明细" }}
         </button>
+        <!-- 「加到画布」只留一个按钮，按产物类型分流：文本产物建成文本节点，
+             图片 / 视频 / 音频作为素材挂到节点上。两个按钮都叫「加到画布」
+             时用户分不清点哪个（2026-12-20 实测） -->
         <button
-          v-if="res.refs && res.refs.length"
+          v-if="canAddToCanvas(res)"
           class="ap-gen-act"
           type="button"
-          title="把这次生成的产物摆到画布上"
-          @click="pushResultToCanvas(res)"
+          :title="addToCanvasHint(res)"
+          @click="addToCanvas(res)"
         >
           加到画布
         </button>
-        <!-- 只有一个文本产物时，动作和图片卡一样放在标题行里 -->
+        <!-- 文本产物额外给「复制」：反推出的提示词通常要拿去别处用 -->
         <template v-if="res.texts && res.texts.length === 1">
-          <button
-            class="ap-gen-act"
-            type="button"
-            title="把这段文字建成画布上的文本节点"
-            @click="pushTextToCanvas(res.texts[0], res.label || res.workflow)"
-          >
-            加到画布
-          </button>
           <button
             class="ap-gen-act"
             type="button"
@@ -141,9 +145,8 @@
         @mousedown="onItemMouseDown"
         @dragstart="onItemDragStart($event, res, ii)"
       >
-        <!-- 单图：图 + 文件名。文件名要显示但不能把 fit-content 的卡片撑宽，
-              CSS 里用 width:0 + min-width:100% 让它不参与卡片宽度计算；
-              多图时格子是统一 4:3 裁切，文件名放不下就不显示（title 里有） -->
+        <!-- 文件名统一挪到标题行后面了（见 .ap-gen-filetag），格子里不再重复：
+             单图时卡片宽度跟图走，格子里再写一遍名字反而把卡片撑宽 -->
         <template v-if="item.kind === 'image'">
           <img
             :src="item.thumbUrl || item.url"
@@ -151,7 +154,6 @@
             loading="lazy"
             draggable="false"
           />
-          <span v-if="res.items.length === 1" class="ap-gen-file">{{ item.name }}</span>
         </template>
         <!-- 视频不自动播，也不挂原生 controls：
              原生 controls 会让浏览器在双击 / 右键时抢走全屏，而 dblclick 的
@@ -294,11 +296,103 @@ const props = defineProps({
 
 const { addResultToCanvas, addTextToCanvas, stopGenerating } = useAgentTools();
 
+// 标题行里的文件名：图片 / 视频 / 音频 / 文本统一在这里显示。
+// 视频卡底部被播放条占住、多产物格子又放不下文件名，两处都显示不出来；
+// 放到标题后，四种类型的文件名位置一致。
+// 中间省略保留头尾（infinite_canvas_c…b2a21.mp4），整串太长会把动作按钮挤走
+function ellipsisFileName(name, max = 34) {
+  const text = String(name || "");
+  if (text.length <= max) return text;
+  const dot = text.lastIndexOf(".");
+  const ext = dot > 0 && text.length - dot <= 6 ? text.slice(dot) : "";
+  const base = ext ? text.slice(0, dot) : text;
+  const keep = max - ext.length - 1;
+  if (keep <= 2) return text.slice(0, max - 1) + "…";
+  const head = Math.ceil(keep * 0.6);
+  const tail = Math.max(0, keep - head);
+  return `${base.slice(0, head)}…${tail ? base.slice(base.length - tail) : ""}${ext}`;
+}
+
+/** 一个产物里的文件名列表。
+ *
+ * 看 items 而不是只认 items：items 只装能渲染成图片 / 视频 / 音频的东西，
+ * 纯文本文产（反推的 .txt、打标结果）只出现在 refs 里。之前只读 items，
+ * 文本卡片的标题后就是空的（2026-12-20 实测）。
+ */
+function namesOf(res) {
+  if (!res) return [];
+  const rows = (res.items && res.items.length ? res.items : res.refs) || [];
+  return rows
+    .map((item) => String(item.name || item.filename || ""))
+    .filter(Boolean);
+}
+
+/** 标题后面的文件名标签；没有可显示的文件（纯文本产物）时返回空串 */
+function fileLabelOf(res) {
+  const names = namesOf(res);
+  if (!names.length) return "";
+  if (names.length === 1) return ellipsisFileName(names[0]);
+  // 多产物：标题只给数量，别把标题行撑满
+  return `${names.length} 个文件`;
+}
+
+/** 悬停看全部文件名（多产物时标题只写了数量） */
+function fileNamesOf(res) {
+  return namesOf(res).join("\n");
+}
+
 // 图片 / 视频产物的「加到画布」：和文本产物一样给一句反馈，
 // 取不到素材时不能点了没反应
 function pushResultToCanvas(res) {
   if (addResultToCanvas(res)) toast("已加到画布");
   else toast.error("加到画布失败");
+}
+
+// ---------------------------------------------------------------- 加到画布：按类型分流
+// 卡片上只留一个「加到画布」，点下去由产物类型决定做什么：
+//   · 文本产物（反推 / 打标出的提示词）→ 建成画布上的文本节点，内容直接可改可跑
+//   · 图片 / 视频 / 音频               → 作为素材挂到新节点上
+// 以前是两个独立按钮，都叫「加到画布」，用户分不清点哪个（2026-12-20 实测）。
+// 判断「是不是文本产物」看 texts 而不是 refs 里的 kind：一串文本加了文件之后
+// refs 里会同时出现 .txt 和正文，真正有价值的动作是拿正文去跑，不是挂那个文件。
+
+/** 这个产物能不能加到画布（有正文，或者有非文本类的素材文件） */
+function canAddToCanvas(res) {
+  if (!res) return false;
+  if (Array.isArray(res.texts) && res.texts.length === 1) return true;
+  return mediaRefsOf(res).length > 0;
+}
+
+/** 悬停提示：说清这个按钮点下去会发生什么 */
+function addToCanvasHint(res) {
+  if (isTextProduct(res)) return "把这段文字建成画布上的文本节点";
+  return "把这次生成的产物摆到画布上";
+}
+
+/** 文本产物：单段正文。多段的不知道该建哪一段，不给加（正文里自己复制） */
+function isTextProduct(res) {
+  return !!(res && Array.isArray(res.texts) && res.texts.length === 1);
+}
+
+/** 能当素材挂的引用：图片 / 视频 / 音频。文本文件不算——那是文件的镜像，
+ *  真正要落到画布上的是正文（见 isTextProduct） */
+function mediaRefsOf(res) {
+  const refs = Array.isArray(res?.refs) ? res.refs : [];
+  return refs.filter((ref) => ref && ref.filename && (ref.kind || "image") !== "text");
+}
+
+/** 单纯是文本产物（没有可挂的媒体）时，走文本节点那条路 */
+function addToCanvas(res) {
+  if (isTextProduct(res) && !mediaRefsOf(res).length) {
+    pushTextToCanvas(res.texts[0], res.label || res.workflow);
+    return;
+  }
+  // 既有媒体又有正文（少见）：媒体挂节点，正文留给「复制」
+  if (mediaRefsOf(res).length) {
+    pushResultToCanvas(res);
+    return;
+  }
+  pushTextToCanvas(res.texts[0], res.label || res.workflow);
 }
 
 // 文本产物的两个小动作：复制到剪贴板 / 建成画布上的文本节点
@@ -517,6 +611,7 @@ function isMultiText(res) {
 function hasCollapsibleText(res) {
   return !!(res && Array.isArray(res.texts) && res.texts.length);
 }
+
 
 // 每个产物的每一段量一个「自然高度」。
 //
@@ -829,12 +924,33 @@ async function copyPromptOf(detail) {
 }
 
 .ap-gen-name {
+  /* flex: 1 让标题吃掉剩余宽度、自己负责省略号；文件名标签跟在它后面，
+     动作按钮靠右。没有 flex 时三个都是 auto，长标题会把整行撑爆 */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11.5px;
   color: var(--c-muted);
+}
+
+/* 标题后面的文件名：图片 / 视频 / 音频 / 文本都在同一个位置。
+   flex: 0 1 auto + min-width: 0 让它在标题很长时先被压缩，
+   但不能把右边的「明细 / 加到画布」挤走 */
+.ap-gen-filetag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--c-text) 7%, transparent);
+  color: var(--c-muted-2);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 按钮本身不定位：贴右由 .ap-gen-acts 容器统一负责。

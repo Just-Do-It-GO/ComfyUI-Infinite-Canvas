@@ -162,6 +162,7 @@ import {
   flushMessages,
   viewUrlOf,
   thumbUrlOf,
+  itemsFromResultRefs,
   currentProvider,
   currentModel,
   loadAgentConfig,
@@ -742,10 +743,11 @@ function makeResult(payload) {
       type: item.type || "output",
       kind: item.kind || "image",
     })),
-    items: refs.map((item) => ({
-      name: item.name || item.filename,
-      filename: item.filename,
-      kind: item.kind || "image",
+    // items 只放能渲染成图片 / 视频 / 音频的产物：纯文本文件（SaveText 落盘的 .txt）
+    // 进 items 会在正文上方多出一个只写文件名的方块，和标题行重复一遍。
+    // 过滤规则放在 useAgent 里，恢复旧消息时走的是同一个函数
+    items: itemsFromResultRefs(refs).map((item) => ({
+      ...item,
       url: viewUrlOf(item, version),
       thumbUrl: thumbUrlOf(item, version),
     })),
@@ -1116,25 +1118,62 @@ function onEsc(event) {
   left: 0;
   right: 0;
   z-index: 6;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--c-surface) 96%, transparent) 70%,
-    transparent
-  );
+  /* 顶部两个角收圆：这条吸在消息区（.ap-main）最上沿、紧贴标题栏下沿，
+     方角时像个硬贴上去的补丁。圆角取 10px——和面板 14px 不同源也没关系，
+     它不碰到面板外框，只要自己看起来是块圆角卡片即可。
+     底部不收：展开时下面接着过程浮层，两块要连成一片 */
+  border-radius: 10px 10px 0 0;
+  /* 表层取主题色（半透明没关系，下面垫着磨砂面板底，见 ::before）；
+     以前这里在底部渐变成 transparent 想让正文「淡入」，效果是两段话叠在一起
+     （2026-12-20 实测）。宁可要一条干净的分界，也不要透字。 */
+  background: var(--c-surface);
+  /* 伪元素的 z-index: -1 要落在这条状态条自己后面而不是整块面板后面，
+     没有独立层叠上下文时会被父级背景吞掉 */
+  isolation: isolate;
   /* 和下面滚过的正文拉开一点层次，但别做成卡片 */
   box-shadow: 0 10px 18px -14px var(--c-shadow);
 }
 
-/* 贴上来 / 退回去：一小段位移，别太抢眼 */
-.ap-affix-enter-active,
-.ap-affix-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
+/* 主题给的 --c-surface 可能带 alpha（玻璃系 0.5~0.6），单靠 background
+   挡不住正文。压一层「同色实底」在最下面。
+   这里**不要再挂 backdrop-filter**：面板本身（.agent-panel::before）已经在做
+   模糊，再嵌一层只会拿面板那层「半透明 + 已模糊」的结果重新取样，
+   正文的浅色块还是能透上来。实底 + 面板级模糊就够了。 */
+/* 底色用 --c-panel：#0a0d16 那种纯黑实底在玻璃主题下会黑成一块，
+   和周围的玻璃卡片对不上。--c-panel 就是玻璃系气泡 / 弹窗那一档的半透明深色底
+   （rgba(20,24,38,0.55)），配上磨砂后既能挡住正文，又保留玻璃的通透感。
+   opacity 过渡已经去掉（见 .ap-affix-*），所以 backdrop-filter 从第一帧就生效 */
+.ap-live::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--c-panel, var(--c-surface));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  /* 跟随父级的圆角，否则实底会从圆角外沿「冒出来」，圆角就白做了 */
+  border-radius: inherit;
+  pointer-events: none;
 }
 
-.ap-affix-enter-from,
+/* 贴上来 / 退回去：不碰 opacity，只做极短的位移。
+   以前是整体 opacity: 0 → 1 淡入，两个毛病（2026-12-20 实测）：
+   1) 容器半透明期间下面的正文透上来，像「先闪一下透明」；
+   2) backdrop-filter 在祖先 opacity < 1 时不生效，那 120ms 里根本没有模糊，
+      走到 opacity: 1 才突然出现，观感就是「透明 → 一下变实」。
+   现在背景和模糊从第一帧就是实底，只有位置轻微上移，不会再闪。
+   文字另给一点淡入（见 .ap-live-bar 的动画），让出现不那么硬。 */
+.ap-affix-enter-active,
+.ap-affix-leave-active {
+  transition: transform 0.14s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ap-affix-enter-from {
+  transform: translateY(-4px);
+}
+
 .ap-affix-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-2px);
 }
 
 .ap-live-bar {
@@ -1152,6 +1191,20 @@ function onEsc(event) {
   font-size: 11.5px;
   text-align: left;
   cursor: pointer;
+}
+
+/* 只有内容淡入：容器本身始终不透明，所以不会看到「半透明的条 + 透出来的正文」 */
+.ap-affix-enter-active .ap-live-bar {
+  animation: ap-live-in 0.18s ease both;
+}
+
+@keyframes ap-live-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .ap-live-bar:hover .ap-live-title {
@@ -1193,16 +1246,23 @@ function onEsc(event) {
 }
 
 /* 过程浮层：贴在状态条下方盖住消息区，自己滚，不动对话 */
+/* 展开的过程浮层：不自己画卡片，延用吸顶条那块底往下延伸，
+   整体看起来是「一条状态条拉开成本子」，而不是条下面浮着一张独立卡片。
+   所以：无边框、无独立背景，只在左下 / 右下收圆角。 */
 .ap-live-pop {
   position: absolute;
   z-index: 2;
   top: 100%;
-  left: 10px;
-  right: 10px;
-  padding: 9px 10px;
-  border: 1px solid var(--c-line);
-  border-radius: 10px;
-  background: var(--c-surface);
+  left: 0;
+  right: 0;
+  padding: 6px 14px 10px;
+  /* 不加分隔线：展开后它和上面的状态条是同一块面板，一条横线会把它们切回
+     「条 + 卡片」两截。区分靠状态条自身的底色和一点留白 */
+  border-radius: 0 0 12px 12px;
+  /* 和 .ap-live::before 同一块底：玻璃系是半透明深色 + 磨砂 */
+  background: var(--c-panel, var(--c-surface));
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   box-shadow: 0 12px 30px var(--c-shadow);
   color: var(--c-muted);
   font-size: 11.5px;

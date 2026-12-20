@@ -53,7 +53,10 @@ const title = computed(() => processStatus(items.value, streaming.value));
   display: flex;
   align-items: center;
   gap: 6px;
-  width: fit-content;
+  /* 不能是 fit-content：那样标题按内容宽度撑开，一旦超过 max-width
+     就会把 nowrap 撑破、在词中间换行（「分析视频 · xxx.mp4 · 每 0.5s
+     一帧」会被拆成两行）。用 100% 让标题走自己的省略号 */
+  width: 100%;
   max-width: 100%;
   cursor: pointer;
   user-select: none;
@@ -66,6 +69,10 @@ const title = computed(() => processStatus(items.value, streaming.value));
 }
 
 .ap-flow-title {
+  /* flex: 1 + min-width: 0 是省略号生效的前提：只写 overflow 的话
+     flex 子项的最小宽度是内容宽度，永远不会被压缩 */
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

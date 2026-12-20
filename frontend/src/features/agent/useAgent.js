@@ -439,6 +439,32 @@ export function thumbUrlOf(ref, version = "") {
 }
 
 /** 落盘的 refs -> 可渲染的产物（刷新页面 / 切会话后靠它把图还原出来） */
+
+/** refs 里哪一条能真的渲染成画面。
+ *
+ * 文本产物（SaveText 落盘的 .txt）也进 refs——标题行要拿它显示文件名，
+ * 但它本身没有画面：进 items 只会在正文上方多出一个写着文件名的方块。
+ * 新消息（AgentPanel.makeResult）和恢复的旧消息（resultsFromRefs）都必须
+ * 用这一份判断，否则只会修好其中一条路径（2026-12-20 实测：刷新后老消息
+ * 仍然多出一个文件名框）。
+ */
+export function isRenderableRef(ref) {
+  return !!ref && ["image", "video", "audio"].includes(ref.kind || "image");
+}
+
+/** refs -> items：只留能渲染的那些 */
+export function itemsFromResultRefs(refs) {
+  return (refs || [])
+    .filter(isRenderableRef)
+    .map((ref) => ({
+      name: ref.name || ref.filename,
+      filename: ref.filename,
+      kind: ref.kind || "image",
+      url: viewUrlOf(ref),
+      thumbUrl: thumbUrlOf(ref),
+    }));
+}
+
 /** 正文折叠状态归一：布尔（单段）或布尔数组（多段，每段一项）。
  *  脏值一律返回 null，表示「没存过」，由界面按长度算默认值——
  *  半真半假的数组（[true, "false"]）比没有更糟，会把收起状态错位到别的段上。 */
@@ -457,13 +483,8 @@ export function resultsFromRefs(results) {
       label: res.label || res.workflow || "",
       workflow: res.workflow || "",
       refs,
-      items: refs.map((ref) => ({
-        name: ref.name || ref.filename,
-        filename: ref.filename,
-        kind: ref.kind || "image",
-        url: viewUrlOf(ref),
-        thumbUrl: thumbUrlOf(ref),
-      })),
+      // 和 AgentPanel 的 makeResult 共用同一份过滤：文本文件不进 items
+      items: itemsFromResultRefs(refs),
       texts: res.texts || [],
       detail: res.detail || null,
       // 折叠状态原样带回；没存过就不写这个字段，让 ResultGrid 按「长文默认收起」判断

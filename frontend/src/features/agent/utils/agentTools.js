@@ -30,8 +30,63 @@ const TOOL_LABELS = {
   show_asset: "展示素材",
 };
 
-export function toolLabel(name) {
+// view_asset 的实际动作跟着文件类型走：图片是看图，视频是抽帧，文本是读正文。
+// 一律写「查看图片」会出现「查看图片 · xxx.mp4」这种自相矛盾的一行，
+// 用户以为它把视频当图片看了（2026-12-20 实测反馈）。
+const VIEW_KINDS = [
+  [/\.(mp4|webm|mov|mkv|avi|m4v)$/i, {
+    label: "分析视频",
+    verb: "抽帧分析",
+  }],
+  [/\.(txt|md|json|csv|log)$/i, {
+    label: "读取文本",
+    verb: "读取文本",
+  }],
+  [/\.(mp3|wav|flac|ogg|m4a|aac)$/i, {
+    label: "查看音频",
+    verb: "查看音频",
+  }],
+];
+
+export function viewKindOf(filename) {
+  const name = String(filename || "");
+  for (const [pattern, info] of VIEW_KINDS) {
+    if (pattern.test(name)) return info;
+  }
+  return { label: "查看图片", verb: "查看图片" };
+}
+
+/** view_asset 的显示名：按文件类型换说法 */
+export function viewLabelOf(filename) {
+  return viewKindOf(filename).label;
+}
+
+export function toolLabel(name, args) {
+  if (name === "view_asset") return viewLabelOf(args && args.filename);
   return TOOL_LABELS[name] || name;
+}
+
+/** 文件名中间省略：保留开头和扩展名，砍掉中间那串哈希。
+ *
+ * ComfyUI 的产物名是 infinite_canvas_<32位哈希>.mp4 / 用户自己起的名字，
+ * 真正有区分度的只有结尾几位，中间一长串对用户没有信息量。
+ * 直接交给 CSS 结尾省略的话，被截掉的恰好是后面还有用的部分
+ * （「分析视频 · xxx.mp4 · 每 0.5s 一帧」里「一帧」会被吃掉），
+ * 所以在这里先把文件名本身截短，动作和参数就能完整显示。
+ */
+export function ellipsisName(name, max = 32) {
+  const text = String(name || "");
+  if (text.length <= max) return text;
+  const dot = text.lastIndexOf(".");
+  // 扩展名不参与裁剪：没有扩展名、或者扩展名长得离谱（不是真后缀）时按整串算
+  const ext = dot > 0 && text.length - dot <= 6 ? text.slice(dot) : "";
+  const base = ext ? text.slice(0, dot) : text;
+  const keep = max - ext.length - 1; // 1 是省略号本身
+  if (keep <= 2) return text.slice(0, max - 1) + "…";
+  // 开头多留一点：前缀通常含工作流名，比哈希尾部更能说明是什么
+  const head = Math.ceil(keep * 0.62);
+  const tail = Math.max(0, keep - head);
+  return `${base.slice(0, head)}…${tail ? base.slice(base.length - tail) : ""}${ext}`;
 }
 
 // inspect 一次查多个目标时，界面上要把英文 key 说成人话
@@ -49,9 +104,30 @@ const INSPECT_TARGET_LABELS = {
  */
 export function stepSummary(name, args) {
   const opts = args || {};
-  const base = toolLabel(name);
   const asList = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 
+  if (name === "view_asset") {
+    // 视频要说清楚是「按什么间隔抽帧」：用户提了 0.5 秒，界面上就该看到 0.5 秒。
+    // 只写「分析视频 · xxx.mp4」看不出它照没照要求做
+    const kind = viewKindOf(opts.filename);
+    const bits = [];
+    if (kind.label === "分析视频") {
+      const interval = Number(opts.interval);
+      if (Number.isFinite(interval) && interval > 0) bits.push(`每 ${interval}s 一帧`);
+      const start = Number(opts.start);
+      const end = Number(opts.end);
+      if (Number.isFinite(start) || Number.isFinite(end)) {
+        bits.push(`${Number.isFinite(start) ? start : 0}s–${Number.isFinite(end) ? `${end}s` : "末尾"}`);
+      }
+      if (opts.max_frames) bits.push(`最多 ${opts.max_frames} 帧`);
+    }
+    const tail = bits.length ? ` · ${bits.join("，")}` : "";
+    // 文件名在这里先截短：后面「每 0.5s 一帧」这些更要紧，不能被文件名挤掉
+    return opts.filename
+      ? `${kind.label} · ${ellipsisName(opts.filename)}${tail}`
+      : kind.label;
+  }
+  const base = toolLabel(name, opts);
   if (name === "inspect") {
     const targets = asList(opts.targets).map((t) => INSPECT_TARGET_LABELS[t] || t);
     return targets.length ? `${base} · ${targets.join(" / ")}` : base;
@@ -69,7 +145,9 @@ export function stepSummary(name, args) {
   const nodeTitle = opts.nodeTitle || opts.title;
   if (nodeTitle) return `${base} · ${nodeTitle}`;
   if (opts.from && opts.to) return `${base} · ${opts.from} → ${opts.to}`;
-  if (opts.filename) return `${base} · ${opts.filename}`;
+  // 其余带文件名的工具（add_image_node / attach_media / show_asset 的单个文件）
+  // 同样先截短：一行之内要同时放下动作和文件名
+  if (opts.filename) return `${base} · ${ellipsisName(opts.filename)}`;
   return base;
 }
 
@@ -260,8 +338,10 @@ export function toolArgsDesc(name, args) {
       return `查看 ${(args.targets || []).join(" / ") || "信息"}`;
     case "load_skill":
       return `读取技能 ${args.skill || args.name || "?"}${args.file ? ` 的 ${args.file}` : ""}`;
-    case "view_asset":
-      return `查看图片 ${args.filename || ""}`;
+    case "view_asset": {
+      const kind = viewKindOf(args.filename);
+      return `${kind.verb} ${args.filename || ""}`;
+    }
     case "show_asset":
       return `展示素材${args.filenames ? `（${[].concat(args.filenames).length} 个）` : ""}`;
     case "generate":

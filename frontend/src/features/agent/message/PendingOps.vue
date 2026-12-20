@@ -25,7 +25,7 @@
             记住这条长期规则（之后每次对话都会生效）：
             <span class="ap-op-rule">{{ op.args.instruction }}</span>
           </template>
-          <template v-else>{{ toolLabel(op.name) }}：{{ toolArgsDesc(op.name, op.args) }}</template>
+          <template v-else>{{ toolLabel(op.name, op.args) }}：{{ toolArgsDesc(op.name, op.args) }}</template>
         </span>
         <span v-if="op.state === 'running'" class="ap-op-state">执行中…</span>
         <span v-else-if="op.state === 'done'" class="ap-op-state" :class="{ 'is-error': op.result && op.result.error }">
@@ -42,7 +42,7 @@
         type="button"
         @click="run(op)"
       >
-        执行「{{ toolLabel(op.name) }}」
+        执行「{{ toolLabel(op.name, op.args) }}」
       </button>
       <button
         class="ap-op-dismiss"
