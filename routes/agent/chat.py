@@ -20,6 +20,11 @@ from .pending import _await_tool_result, _pending_tools, _wait_tool_result
 from .state import _DEFAULT_CANVAS, _current_canvas
 
 
+# 一轮对话里 view_asset 最多看几张图：图片进上下文很贵，而且之后每轮都要重发。
+# 视频抽帧一张宫格 = 一张图，0.5 秒精度看 10 秒视频要 2 张，所以上限不能太小。
+_MAX_VIEWS_PER_ROUND = 10
+
+
 def _cap_detail(value, depth=0):
     """给「点开看返回内容」用的瘦身版：列表最多 40 条、字符串最多 300 字。
 
@@ -113,6 +118,42 @@ def _same_instruction(a, b):
     if len(short) < 12:
         return False
     return sum(1 for ch in long if ch in set(short)) / len(long) >= 0.85
+
+
+# ---------------------------------------------------------------- 用户拒绝过的长期指令
+# 用户点「忽略」= 他这次不想记，不是「没看见」。再拿同一件事问第二遍是骚扰：
+# 2026-12-20 真实案例，用户一句「分辨率不用这么低，跑图就用工作流默认的」说了三遍，
+# 模型每轮都发起 remember_instruction，用户每轮都点忽略，对话被三张一样的卡打断。
+# 记在这里之后，同一个会话里同一件事不再发起，模型直接按「这次的要求」处理。
+_REFUSED_INSTRUCTIONS = {}
+_REFUSED_LIMIT = 256
+
+
+def _refused_of(session_id):
+    return _REFUSED_INSTRUCTIONS.get(session_id) or []
+
+
+def _remember_refused(session_id, text):
+    """记下一条被用户忽略的规则（按会话）"""
+    key = _instruction_key({"instruction": text})
+    if not session_id or not key:
+        return
+    rows = list(_refused_of(session_id))
+    if any(_same_instruction(row, key) for row in rows):
+        return
+    rows.append(key)
+    if len(_REFUSED_INSTRUCTIONS) >= _REFUSED_LIMIT and session_id not in _REFUSED_INSTRUCTIONS:
+        for old in list(_REFUSED_INSTRUCTIONS)[: len(_REFUSED_INSTRUCTIONS) - _REFUSED_LIMIT + 1]:
+            _REFUSED_INSTRUCTIONS.pop(old, None)
+    _REFUSED_INSTRUCTIONS[session_id] = rows[-20:]
+
+
+def _is_refused(session_id, text):
+    """这件事用户已经忽略过了"""
+    key = _instruction_key({"instruction": text})
+    if not key:
+        return False
+    return any(_same_instruction(row, key) for row in _refused_of(session_id))
 
 
 def _pick_skills(raw):
@@ -373,12 +414,14 @@ def _rule_from_context(raw_messages):
     return ""
 
 
-def _rule_ask_needs_remember(reply_text, raw_messages):
+def _rule_ask_needs_remember(reply_text, raw_messages, session_id=""):
     """用户这轮在交代 / 要求记录长期规则，模型却没调 remember_instruction。
 
     比「答非所问」更强：只要用户的话是规则、或者用户明说「记一下」，
     而这一轮根本没有 remember_instruction，就算没做到——
     不管模型回的是画布状态、还是复述已有的规则，都不算完成任务。
+
+    但用户已经点过「忽略」的不算没做到：他这次不想记，再催一遍还是同一张卡。
     """
     last = next(
         (m for m in reversed(raw_messages) if isinstance(m, dict) and m.get("role") == "user"),
@@ -389,11 +432,14 @@ def _rule_ask_needs_remember(reply_text, raw_messages):
     ask = str(last.get("content") or last.get("text") or "").strip()
     if not ask:
         return False
-    # 用户明说「记一下」：一定要记（内容从上下文里取）
+    # 用户明说「记一下」：一定要记（内容从上下文里取）。明确要求记录的那句话
+    # 即使之前忽略过也别放弃——他这次是在主动要求，再拒绝是另一回事
     if _BARE_REMEMBER_RE.match(ask):
         return True
-    # 用户这轮就在交代规则：也要记
+    # 用户这轮就在交代规则：也要记。但这件事他之前点过忽略，就不再发起
     if _RULE_BODY_RE.search(ask) and len(ask) > 6:
+        if _is_refused(session_id, ask):
+            return False
         return True
     return False
 
@@ -651,7 +697,9 @@ async def agent_chat(request):
     try:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             rounds = max(1, min(int(cfg.get("tool_rounds") or _agent_tools.MAX_TOOL_ROUNDS), 50))
-            # view_asset 每轮对话最多看 4 张：图片进上下文很贵，而且之后每轮都要重发
+            # view_asset 每轮对话最多看 10 张：图片进上下文很贵，而且之后每轮都要重发。
+            # 视频抽帧一张宫格就是一张图，一次 0.5 秒精度看 10 秒视频要 2 张，
+            # 所以上限比「只看图」时宽一些，否则精度一上来就没额度做别的事了
             viewed_total = 0
             # 被审核拒过的图片文件名：view_asset 再被叫去看它，直接说看不了，
             # 别把同一张图又塞回上下文、让整轮请求再撞一次审核
@@ -845,7 +893,7 @@ async def agent_chat(request):
                     # 只回了寒暄就收尾时，把原话塞回历史提醒它重来一次，
                     # 否则用户明明让它跑工作流，界面上只留下一句「你好」
                     # 该记规则却没记：这一轮就算回了别的也不算完成，优先纠正它
-                    need_rule = specs and _rule_ask_needs_remember(reply_text, raw_messages)
+                    need_rule = specs and _rule_ask_needs_remember(reply_text, raw_messages, session_id)
                     if not nudged and specs and (
                         need_rule
                         or _reply_needs_nudge(reply_text, raw_messages)
@@ -1158,12 +1206,13 @@ async def agent_chat(request):
                         )
                         if not cfg.get("vision"):
                             ok, payload = False, {
-                                "error": "当前连接没有开启视觉，看不到图片内容。"
+                                "error": "当前连接没有开启视觉，看不到图片 / 视频内容。"
                                 "请在连接设置里勾选「支持图片输入」，或换一个能看图的模型。"
                             }
-                        elif viewed_total >= 4:
+                        elif viewed_total >= _MAX_VIEWS_PER_ROUND:
                             ok, payload = False, {
-                                "error": "本轮已经看过 4 张图，先基于已经看到的内容回答"
+                                "error": f"本轮已经看过 {_MAX_VIEWS_PER_ROUND} 份素材，"
+                                "先基于已经看到的内容回答"
                             }
                         elif str(args.get("filename") or "") in blocked_names:
                             ok, payload = False, {
@@ -1188,17 +1237,75 @@ async def agent_chat(request):
                                 "note": "这是文本素材的完整内容，直接用",
                             }
                         elif ok:
-                            viewed_total += 1
-                            # 记进本轮的聚合消息，post_tool 的消息格式是
-                            # [{filename, width, height, dataUrl}]
-                            round_views.append(payload)
-                            detail = f"{payload['filename']}（{payload['width']}×{payload['height']}）"
-                            result = {
-                                "ok": True,
-                                "filename": payload["filename"],
-                                "size": detail,
-                                "note": "图片内容会作为下一条消息发给你，看到什么直接说就行",
-                            }
+                            # 一次调用可能返回多张图（视频抽帧拆成几片宫格）：
+                            # 额度按实际张数扣，否则连续几次视频就把上下文撑爆
+                            sheets = payload.get("sheets") or [payload]
+                            room = _MAX_VIEWS_PER_ROUND - viewed_total
+                            if len(sheets) > room:
+                                sheets = sheets[:max(0, room)]
+                            if not sheets:
+                                ok = False
+                                result = {
+                                    "error": f"本轮已经看过 {_MAX_VIEWS_PER_ROUND} 张图，额度用完了，"
+                                    "先基于已经看到的内容回答"
+                                }
+                            else:
+                                # 记进本轮的聚合消息，post_tool 的消息格式是
+                                # [{filename, width, height, dataUrl}]
+                                for sheet in sheets:
+                                    round_views.append(
+                                        {
+                                            "filename": payload["filename"],
+                                            "dataUrl": sheet["dataUrl"],
+                                            "width": sheet["width"],
+                                            "height": sheet["height"],
+                                            "caption": sheet.get("caption") or "",
+                                        }
+                                    )
+                                    viewed_total += 1
+                                detail = (
+                                    f"{payload['filename']}"
+                                    f"（{len(sheets)} 张宫格，共 {viewed_total} 张图）"
+                                    if len(sheets) > 1
+                                    else f"{payload['filename']}"
+                                         f"（{sheets[0]['width']}×{sheets[0]['height']}）"
+                                )
+                            video = payload.get("video")
+                            if ok and video:
+                                # 视频抽帧：把「这是哪几秒的帧」讲给模型，
+                                # 让它知道信息是离散采样的，别把间隔当成连续时间
+                                times = video.get("frameTimes") or []
+                                stamps = "、".join(f"{t:g}s" for t in times)
+                                total_sheets = video.get("sheets") or 1
+                                detail = (
+                                    f"{payload['filename']}（视频，抽帧 {len(times)} 张：{stamps}）"
+                                )
+                                result = {
+                                    "ok": True,
+                                    "filename": payload["filename"],
+                                    "size": detail,
+                                    "duration": video.get("duration"),
+                                    "frameTimes": times,
+                                    "sheets": total_sheets,
+                                    "note": (
+                                        f"这是这个视频按时间顺序采样的宫格图（每格左上角标了时间点），"
+                                        f"一共 {total_sheets} 张，会作为下一条消息按顺序发给你。"
+                                        "能看到内容和镜头运动的大致走向，"
+                                        "但采样是离散的，帧与帧之间的细节看不到，也没有声音。"
+                                        + (
+                                            f"\n{payload['note']}（上面对应的宫格是这次重新抽的）"
+                                            if payload.get("note")
+                                            else ""
+                                        )
+                                    ),
+                                }
+                            elif ok:
+                                result = {
+                                    "ok": True,
+                                    "filename": payload["filename"],
+                                    "size": detail,
+                                    "note": "图片内容会作为下一条消息发给你，看到什么直接说就行",
+                                }
                         else:
                             result = {"error": str(payload.get("error") or "读取失败")}
                         await resp.write(
@@ -1238,6 +1345,17 @@ async def agent_chat(request):
                                 done_before = {
                                     "message": "这一轮已经提交过长期指令了，不重复弹确认。"
                                     "如果用户想要的是另一条规则，等这轮结束再说一次。"
+                                }
+                            # 这件事用户在这个会话里已经点过忽略：不再弹第二遍。
+                            # 弹窗只在用户明确要求「记住」时该出现；他连着说三次
+                            # 「分辨率不用这么低」只是在提要求，不是要立规矩
+                            elif _is_refused(session_id, str(args.get("instruction") or "")):
+                                done_before = {
+                                    "message": (
+                                        "这条规则用户之前已经选择不记了，不要再发起确认，也不要再问他"
+                                        "「要不要记成长期规则」。直接按他这次说的要求做完当前任务就行。"
+                                    ),
+                                    "refused": True,
                                 }
                         if done_before is not None:
                             result = done_before
@@ -1305,6 +1423,12 @@ async def agent_chat(request):
                             # 用户已经做过决定，同一轮不该再问第二遍
                             if name == "remember_instruction":
                                 instruction_done["text"] = str(args.get("instruction") or "")
+                                # 点「忽略」= 明确不要这条规则：按会话记住，
+                                # 之后相同的事不再发起弹窗，也不再追问「要记吗」
+                                if info_done.get("dismissed"):
+                                    _remember_refused(
+                                        session_id, str(args.get("instruction") or "")
+                                    )
                             # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
                             info = result if isinstance(result, dict) else {}
                             write_ok = not (info.get("error") or info.get("dismissed"))
@@ -1373,15 +1497,16 @@ async def agent_chat(request):
                 # 否则 tool 消息之间夹了 user 消息，部分上游会校验失败
                 if round_views:
                     content = [
-                        {"type": "text", "text": "以下是刚才用 view_asset 看到的图片内容："}
+                        {"type": "text", "text": "以下是刚才用 view_asset 看到的素材内容："}
                     ]
                     for view in round_views:
-                        content.append(
-                            {
-                                "type": "text",
-                                "text": f"{view['filename']}（{view['width']}×{view['height']}）",
-                            }
-                        )
+                        # caption 是视频拆片时的「第 1/2 片 · 0.0s–5.5s」：
+                        # 多张图同时进来，不写清楚顺序模型很容易把后一片当前一片
+                        caption = view.get("caption") or ""
+                        label = f"{view['filename']}（{view['width']}×{view['height']}）"
+                        if caption:
+                            label = f"{view['filename']} · {caption}"
+                        content.append({"type": "text", "text": label})
                         content.append(
                             {"type": "image_url", "image_url": {"url": view["dataUrl"]}}
                         )

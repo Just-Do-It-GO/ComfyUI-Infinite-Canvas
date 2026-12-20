@@ -280,30 +280,57 @@ _USER_RULE = re.compile(r"以后|今后|每次|一律|默认|都(?:用|走|使�
 _USER_RULE_OBJ = re.compile(r"工作流|提示词|比例|分辨率|时长|节点|命名|默认|都用|一律")
 
 
-def _drop_user_rule_statement(text):
-    """用户消息里「以后都……」的原文换成指路牌。
+# 提问（而不是交代）：「默认就是 10 秒吧？」「都支持吗？」「分辨率是多少」这类句子
+# 带「默认 / 都」但不是规则。规则的语气是祈使的（用 / 走 / 别 / 不要 / 以后都…）
+_USER_QUESTION = re.compile(
+    r"[？?]\s*$|吧[？?。！]?$|吗[？?。]?$|呢[？?]?$"
+    r"|(?:多少|什么|哪些|哪个|怎么|如何|是否|能不能|可不可以)"
+    r"[？?。：:]?\s*$"
+)
 
-    和助手复述不同，用户原话是信息来源——但它同样会过期：用户把「以后跑图用 Qwen_2.1」
-    改成 Krea2 之后，历史里那句原话还在，模型很可能照着旧的那句去跑。
-    所以这里不整条删除（那会把用户当时说的其他内容也丢掉），只把规则句换掉，
-    指向 system 里的当前版本。
+
+def _rule_lines_of(body):
+    """挑出像「交代规则」的行：以后 / 每次 / 一律 / 默认 + 具体对象，且不是提问"""
+    hit = []
+    for line in body.splitlines():
+        rule_line = line.strip()
+        if not rule_line:
+            continue
+        if not _USER_RULE.search(rule_line) or not _USER_RULE_OBJ.search(rule_line):
+            continue
+        if _USER_QUESTION.search(rule_line):
+            continue
+        hit.append(rule_line)
+    return hit
+
+
+def _drop_user_rule_statement(text):
+    """给用户消息里的「以后都……」原话加一句时效提示，**原文一律保留**。
+
+    这里以前是把规则句换掉、只留一句「请以 system 的长期指令为准」。这个写法
+    有两个真实问题：
+
+    1. **信息黑洞**：用户说完规则后如果忽略了确认卡，这条规则就没进 system，
+       而原话又被换掉了——模型两手空空。2026-12-19 真实翻车：用户说「跑图的话
+       用我工作流默认的分辨率就行」，嫌弹窗太宽点了忽略，之后又跑了两张 0.5 的图，
+       因为历史里那句话已经被替换成一句指向空 system 的指路牌。
+    2. **误伤提问**：「这条视频默认就是 10 秒吧？」也会命中规则词，被抹成指路牌。
+
+    现在只追加一句说明，不改写原文：用户原话是事实，是否仍然有效交给模型配合
+    system 判断即可。system 里真有更新过的版本时，模型能自己看出以哪句为准。
     """
     body = str(text or "").strip()
     if not body or not _USER_RULE.search(body):
         return body
-    kept = []
-    replaced = 0
-    for line in body.splitlines():
-        rule_line = line.strip()
-        if rule_line and _USER_RULE.search(rule_line) and _USER_RULE_OBJ.search(rule_line):
-            replaced += 1
-            continue
-        kept.append(line)
-    if not replaced:
+    rules = _rule_lines_of(body)
+    if not rules:
         return body
-    rest = "\n".join(kept).strip()
-    note = "（这里原本有一句长期规则，内容可能已被用户更新，请以 system 的「用户长期指令」为准）"
-    return f"{rest}\n{note}".strip() if rest else note
+    note = (
+        "（上面这句是长期规则的语气。它是否仍然生效，以 system 的「用户长期指令」为准；"
+        "如果用户刚刚说过但那边没有，说明这条还没被确认记住——按用户这句话执行，"
+        "不要因为 system 里没有就退回旧的默认做法）"
+    )
+    return f"{body}\n{note}"
 
 
 def _estimate_tokens(text):

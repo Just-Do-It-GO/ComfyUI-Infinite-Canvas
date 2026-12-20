@@ -438,6 +438,88 @@ def _thumb_data_url(path, limit=_VIEW_MAX_SIDE):
     return f"data:image/jpeg;base64,{data}", width, height
 
 
+def _view_video(path, filename, args):
+    """把视频抽成若干张带时间戳的宫格图，让模型「看见」视频内容。
+
+    模型本身只收图片：OpenAI 兼容协议里没有 video_url，本地 vLLM / Ollama 更
+    不可能有。所以「看懂视频」只能是抽帧再当图片发。返回结构和图片一致
+    （filename / dataUrls / width / height），调用方那套 round_views 直接复用。
+
+    帧数、间隔都能由用户指定（「0.5 秒抽一次」→ interval=0.5），想看某一段
+    就带 start / end。一张宫格最多 12 帧，再多就拆成多张——保持用户要的精度，
+    而不是把间隔拉粗。总共超过上限时才放大间隔，并在 note 里如实说明。
+    """
+    from io import BytesIO
+
+    from PIL import Image
+
+    from ... import video as _video
+
+    def _num(key):
+        value = args.get(key)
+        if value in (None, ""):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    interval = _num("interval")
+    if interval is None or interval <= 0:
+        interval = _video.DEFAULT_INTERVAL
+    start = _num("start")
+    end = _num("end")
+    max_frames = _num("max_frames")
+    max_frames = int(max_frames) if max_frames and max_frames > 0 else _video.MAX_TOTAL_FRAMES
+    # 一次最多 4 张宫格（48 帧）：再多人眼和模型都顾不过来，图片也吃大量上下文
+    max_frames = min(max_frames, _video.MAX_FRAMES * 4)
+
+    result = _video._grid_for_video(path, interval, start, end, max_frames)
+    if not result.get("ok"):
+        return False, {"error": f"「{filename}」{result.get('error')}"}
+
+    # 每张宫格压成 data URL，走和图片完全一样的下游通道
+    images = []
+    for grid in result["grids"]:
+        try:
+            with Image.open(grid["gridPath"]) as image:
+                image = image.convert("RGB")
+                buffer = BytesIO()
+                image.save(buffer, format="JPEG", quality=82)
+        except Exception as exc:  # noqa: BLE001
+            return False, {"error": f"「{filename}」抽帧成功但读图失败：{exc}"}
+        images.append({
+            "dataUrl": "data:image/jpeg;base64,"
+                       + base64.b64encode(buffer.getvalue()).decode("ascii"),
+            "width": grid["width"],
+            "height": grid["height"],
+            "caption": grid["caption"],
+            "times": grid["times"],
+        })
+
+    meta = result.get("meta") or {}
+    payload = {
+        "filename": filename,
+        # 第一张放在 dataUrls 首位；老前端只认 dataUrl / width / height
+        "dataUrl": images[0]["dataUrl"] if images else "",
+        "width": images[0]["width"] if images else 0,
+        "height": images[0]["height"] if images else 0,
+        "dataUrls": [item["dataUrl"] for item in images],
+        "sheets": images,
+        # 视频特有的信息：下游会拼进「这是哪张图」那行说明里
+        "video": {
+            "duration": meta.get("duration"),
+            "fps": meta.get("fps"),
+            "frameTimes": result.get("times") or [],
+            "sheets": len(images),
+        },
+    }
+    note = result.get("note") or ""
+    if note:
+        payload["note"] = note
+    return True, payload
+
+
 def exec_view_asset(args):
     """读一张素材图，返回 (ok, {"filename","dataUrl","width","height"} | {"filename","text"} | {"error"})
     文本类素材直接返回内容，不转图片"""
@@ -481,10 +563,12 @@ def exec_view_asset(args):
             return False, {"error": f"读取「{hit['filename']}」失败：{exc}"}
     # 素材库把图片分在 photo 类里（资产库的二级分类），别只认 image：
     # 之前这里只比 "image"，模型每次想看 png 都被判成「不是图片」
+    if category == "video":
+        return _view_video(path, hit["filename"], args)
     if category not in ("image", "photo"):
-        label = {"video": "视频", "audio": "音频"}.get(category, category)
-        if category in ("video", "audio"):
-            # 视频 / 音频没有画面可看。只回一句「看不了」的话，模型往往换个文件名再试一次，
+        label = {"audio": "音频"}.get(category, category)
+        if category == "audio":
+            # 音频没有画面可看。只回一句「看不了」的话，模型往往换个文件名再试一次，
             # 所以直接把下一步说清楚：当输入用文件名就行，不需要先看清内容
             return False, {
                 "error": f"「{hit['filename']}」是{label}，view_asset 看不了它的内容。"

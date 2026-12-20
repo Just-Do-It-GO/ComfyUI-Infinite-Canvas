@@ -401,21 +401,45 @@ class AgentToolTests(unittest.TestCase):
         self.assertEqual(route_messages._drop_instruction_echo("画好了"), "画好了")
         self.assertEqual(route_messages._drop_instruction_echo(""), "")
 
-    def test_user_rule_statement_is_neutralized(self):
-        """用户消息里的旧长期规则会过期：规则句换掉，其余内容保留"""
+    def test_user_rule_statement_is_kept_with_caveat(self):
+        """用户原话必须保留，只追加一句时效提示。
+
+        2026-12-19 真实翻车：用户说「跑图的话你就用我工作流默认的分辨率就行」，
+        嫌确认弹窗太宽点了忽略——规则没进 system，而原话又被这里替换成了
+        「请以 system 的长期指令为准」，模型两道都落空，后面又跑了两张 0.5 的图。
+        用户原话是事实，不能替用户改写掉。
+        """
         f = route_messages._drop_user_rule_statement
-        # 纯规则消息：整条变成指路牌
         pure = f("以后跑图默认用 Qwen_2.1 工作流")
+        # 原话还在
+        self.assertIn("Qwen_2.1", pure)
+        # 带上了时效说明
         self.assertIn("用户长期指令", pure)
-        self.assertNotIn("Qwen_2.1", pure)
-        # 混合消息：操作指令留着，只把规则句换掉
+        # 混合消息：两句都在
         mixed = f("把这个图放到画布上\n以后跑四视图一律用提示词库里的那条")
         self.assertIn("把这个图放到画布上", mixed)
-        self.assertNotIn("提示词库里的那条", mixed)
-        # 一次性的正常请求不能动
+        self.assertIn("提示词库里的那条", mixed)
+        # 一次性的正常请求不能加尾巴
         normal = "把这个图放到画布上，然后连一个新节点用 Qwen_2.1 跑"
         self.assertEqual(f(normal), normal)
         self.assertEqual(f("这次用 9:16 比例"), "这次用 9:16 比例")
+
+    def test_user_question_is_not_treated_as_rule(self):
+        """带「默认 / 都」的提问不是规则，不能加时效尾巴。"""
+        f = route_messages._drop_user_rule_statement
+        for ask in ("这条视频默认就是 10 秒吧？", "工作流都支持吗？", "默认分辨率是多少："):
+            self.assertEqual(f(ask), ask, ask)
+
+    def test_ignored_instruction_still_reaches_model(self):
+        """规则被忽略（没进 system）时，用户原话仍要能到模型眼前。
+
+        这是上面那个真实翻车的核心断言：原话必须原样保留下来。
+        """
+        f = route_messages._drop_user_rule_statement
+        said = "分辨率不用这么低 跑图的话 你就用我工作流默认的分辨率就行"
+        out = f(said)
+        self.assertIn("分辨率不用这么低", out)
+        self.assertIn("默认的分辨率", out)
 
     def test_snapshot_keeps_node_params(self):
         """快照必须带上节点参数。
@@ -1332,6 +1356,66 @@ def _fake_media(count):
 
 
 # ---------------------------------------------------------------- 回合互斥
+class RefusedInstructionTests(unittest.TestCase):
+    """用户点过「忽略」的长期规则，之后不再发起弹窗。
+
+    2026-12-20 真实对话：用户一句「分辨率不用这么低，跑图就用工作流默认的」
+    说了三遍，模型每轮都发起 remember_instruction，用户每轮都点忽略——
+    三张一模一样的确认卡把对话切碎了，而他只是在纠正这一次的跑法。
+    """
+
+    SID = "sess-refused"
+
+    def setUp(self):
+        route_chat._REFUSED_INSTRUCTIONS.clear()
+
+    def tearDown(self):
+        route_chat._REFUSED_INSTRUCTIONS.clear()
+
+    def _msgs(self, text):
+        return [{"role": "user", "text": text, "uid": "u1"}]
+
+    def test_refused_rule_is_remembered(self):
+        route_chat._remember_refused(self.SID, "以后跑图不要主动调低分辨率，使用工作流默认分辨率")
+        self.assertTrue(
+            route_chat._is_refused(self.SID, "以后跑图不要主动调低分辨率，使用工作流默认分辨率")
+        )
+        # 换个说法也算同一件事
+        self.assertTrue(
+            route_chat._is_refused(self.SID, "以后跑图都用工作流默认分辨率，不要主动调低分辨率")
+        )
+        # 别的规则不受影响
+        self.assertFalse(route_chat._is_refused(self.SID, "以后跑音乐默认用 qwen skill 写提示词"))
+
+    def test_refused_rule_does_not_nudge_again(self):
+        """被拒绝过之后，用户再说一次时不再催模型去记。"""
+        ask = "以后跑图都用工作流默认分辨率"
+        self.assertTrue(route_chat._rule_ask_needs_remember("好的", self._msgs(ask), self.SID))
+        route_chat._remember_refused(self.SID, ask)
+        self.assertFalse(route_chat._rule_ask_needs_remember("好的", self._msgs(ask), self.SID))
+
+    def test_explicit_remember_request_still_works(self):
+        """用户明说「记一下」时，即使之前忽略过也照常处理。"""
+        route_chat._remember_refused(self.SID, "以后跑图都用工作流默认分辨率")
+        self.assertTrue(
+            route_chat._rule_ask_needs_remember("好的", self._msgs("记一下"), self.SID)
+        )
+
+    def test_refusal_is_per_session(self):
+        route_chat._remember_refused(self.SID, "以后跑图都用工作流默认分辨率")
+        self.assertFalse(
+            route_chat._is_refused("另一个会话", "以后跑图都用工作流默认分辨率")
+        )
+
+    def test_plain_correction_still_not_matched(self):
+        """「分辨率不用这么低」本身不带跨会话词，不算规则，不催记。"""
+        self.assertFalse(
+            route_chat._rule_ask_needs_remember(
+                "已按默认分辨率跑好", self._msgs("分辨率不用这么低，跑图就用工作流默认的"), self.SID
+            )
+        )
+
+
 class TurnTests(unittest.TestCase):
     def test_same_canvas_is_exclusive(self):
         async def case():
@@ -1383,6 +1467,145 @@ class ClientGoneTests(unittest.TestCase):
             head.index("session.post"),
             "断连检测必须在调模型之前",
         )
+
+
+class VideoFrameTests(unittest.TestCase):
+    """视频抽帧：时间点、布局、宫格拼图。
+
+    这一层全是纯函数（不需要 PyAV、不需要真视频），解码那部分由
+    scripts/probe_frames.py 在真机上验证。
+    """
+
+    def setUp(self):
+        self.video = importlib.import_module("infcanvas.core.video")
+
+    # ------------------------------------------------------------ 时间点
+    def test_last_frame_excludes_ending(self):
+        """末端那一刻视频已经结束：4 秒 @1s 是 0/1/2/3 四帧，不是五帧。
+
+        多出来的这一帧会让 4 秒视频变成 3×2 布局、右下角空一格，
+        明明只有 4 帧却像拼图缺了一块。
+        """
+        times, note = self.video._frame_times(4, 1)
+        self.assertEqual(times, [0.0, 1.0, 2.0, 3.0])
+        self.assertEqual(note, "")
+
+    def test_interval_is_honoured(self):
+        times, _ = self.video._frame_times(4, 0.5)
+        self.assertEqual(times, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5])
+
+    def test_range_limits(self):
+        times, _ = self.video._frame_times(10, 0.25, start=1, end=2)
+        self.assertEqual(times[0], 1.0)
+        self.assertTrue(all(1.0 <= t < 2.0 for t in times))
+
+    def test_over_limit_widens_and_explains(self):
+        """超上限时自动放大间隔，而且要如实告诉模型，不能悄悄少抽。"""
+        times, note = self.video._frame_times(60, 1, max_frames=12)
+        self.assertLessEqual(len(times), 12)
+        self.assertIn("已改为", note)
+        self.assertIn("start / end", note)
+
+    def test_note_counts_frames_the_same_way_as_sampling(self):
+        """note 里报的帧数必须和真实抽出来的数量一致。
+
+        之前写的是 int(span//interval)+1，比实际多算一帧（末帧已排除），
+        真实对话里模型据此说出「会抽出 21 帧」，而 10 秒 @0.5s 其实是 20 帧。
+        """
+        _, note = self.video._frame_times(10, 0.5, max_frames=12)
+        self.assertIn("会抽 20 帧", note)
+        self.assertNotIn("21 帧", note)
+
+    def test_many_frames_split_into_sheets(self):
+        """帧数超过单张上限时拆成多张，而不是把间隔拉粗。"""
+        times, note = self.video._frame_times(10, 0.5)  # 20 帧
+        self.assertEqual(len(times), 20)
+        self.assertEqual(note, "", "20 帧在 36 帧上限内，不该被降级")
+        chunks = self.video._chunk(times, self.video.MAX_FRAMES)
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual(len(chunks[0]), 12)
+        self.assertEqual(len(chunks[1]), 8)
+
+    def test_twenty_frames_does_not_trigger_widening(self):
+        """真实对话里的场景：10 秒 0.5 秒一帧，用户要的精度必须保住。"""
+        times, note = self.video._frame_times(10, 0.5, max_frames=36)
+        self.assertEqual(len(times), 20)
+        self.assertEqual(note, "")
+
+    def test_short_video_gives_one_frame(self):
+        times, _ = self.video._frame_times(0.8, 1)
+        self.assertEqual(times, [0.0])
+
+    def test_bad_inputs_do_not_raise(self):
+        for duration, interval in ((0, 1), (None, 1), (5, 0), (5, None), (-1, 1)):
+            times, _ = self.video._frame_times(duration, interval)
+            self.assertTrue(times, f"duration={duration} interval={interval} 不该返回空")
+
+    # ------------------------------------------------------------ 布局
+    def test_layout_is_a_timeline_for_short_clips(self):
+        """4 帧横排成一条时间轴：时间从左到右推进，最容易看出运动方向。"""
+        self.assertEqual(self.video._grid_layout(4), (4, 1))
+        self.assertEqual(self.video._grid_layout(1), (1, 1))
+        self.assertEqual(self.video._grid_layout(3), (3, 1))
+
+    def test_layout_for_mid_length(self):
+        self.assertEqual(self.video._grid_layout(5), (3, 2))
+        self.assertEqual(self.video._grid_layout(9), (3, 3))
+        self.assertEqual(self.video._grid_layout(12), (4, 3))
+
+    def test_layout_never_loses_cells(self):
+        for count in range(1, 25):
+            columns, rows = self.video._grid_layout(count)
+            self.assertGreaterEqual(columns * rows, count, f"{count} 帧放不下")
+
+    # ------------------------------------------------------------ 拼图
+    def test_portrait_cells_are_not_squashed(self):
+        """竖屏视频的格子必须跟着画面变高，不能被压成细条。
+
+        真实踩过：格子固定正方形时，9:16 的画只剩中间一条，模型看不清内容。
+        """
+        from PIL import Image
+
+        frames = [(0.0, Image.new("RGB", (360, 640), (120, 40, 90)))]
+        grid = self.video._video_grid(frames, cell_w=240)
+        _, height = grid.size
+        self.assertGreater(height, 240 * 1.2, "竖屏格子高度不该接近正方形")
+
+    def test_landscape_grid_is_wide_not_tall(self):
+        from PIL import Image
+
+        frames = [
+            (float(index), Image.new("RGB", (640, 360), (40, 80, 160)))
+            for index in range(4)
+        ]
+        grid = self.video._video_grid(frames, cell_w=300)
+        width, height = grid.size
+        self.assertEqual(width, 1200)
+        self.assertLess(height, width / 3, "横屏 4 帧应该是一条扁时间轴")
+
+    def test_empty_frames_returns_none(self):
+        self.assertIsNone(self.video._video_grid([]))
+
+    def test_format_time_keeps_one_decimal(self):
+        self.assertEqual(self.video._format_time(1.5), "1.5s")
+        self.assertEqual(self.video._format_time(12), "12.0s")
+
+    # ------------------------------------------------------------ 接入
+    def test_view_tool_spec_accepts_frame_params(self):
+        """工具描述里必须有抽帧参数，模型才知道能传 interval / start / end。"""
+        spec = next(
+            item for item in specs_mod.TOOL_SPECS
+            if item["function"]["name"] == "view_asset"
+        )
+        props = spec["function"]["parameters"]["properties"]
+        for key in ("interval", "start", "end", "max_frames"):
+            self.assertIn(key, props, f"view_asset 缺少参数 {key}")
+        # 不许批量抽帧这条必须写在描述里，否则模型会为了解素材库把视频全抽一遍
+        self.assertIn("只抽用户明确要看的那一个视频", spec["function"]["description"])
+
+    def test_video_goes_through_view_asset(self):
+        """视频现在走抽帧返回宫格，不再是一句「看不了」。"""
+        self.assertIn("_view_video", inspect.getsource(agent_tool_read.exec_view_asset))
 
 
 if __name__ == "__main__":

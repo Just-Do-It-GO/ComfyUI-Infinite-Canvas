@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import os
 import time
-from .library import _AUDIO_EXTS, _VIDEO_EXTS, _asset_path
+from .library import _AUDIO_EXTS, _TEXT_EXTS, _VIDEO_EXTS, _asset_path
 
 
 # 节点定义的下拉选项按「地址|类名」缓存，配置面板反复打开时不再请求 ComfyUI
@@ -262,6 +262,10 @@ def _output_kind(filename):
         return "video"
     if lowered.endswith(_AUDIO_EXTS):
         return "audio"
+    # 文本：SaveText / 反推这类落盘节点产物。标成 image 的话前端会把它
+    # 塞进图片格子渲染，破图 + 多出一个重复的文件名块
+    if lowered.endswith(_TEXT_EXTS):
+        return "text"
     return "image"
 
 
@@ -273,7 +277,10 @@ def _collect_outputs(outputs):
     for _node_id, node_output in (outputs or {}).items():
         if not isinstance(node_output, dict):
             continue
-        for key in ("images", "gifs", "videos", "audio"):
+        # files：SaveText / 反推这类落盘文本节点的产物，结构和 images 一样是
+        # [{"filename","subfolder","type"}]。不认这一路的话，反推出的 .txt
+        # 只以正文形式出现，对话卡片的标题后拿不到文件名（2026-12-20 实测）
+        for key in ("images", "gifs", "videos", "audio", "files"):
             for item in node_output.get(key) or []:
                 if not isinstance(item, dict) or not item.get("filename"):
                     continue
