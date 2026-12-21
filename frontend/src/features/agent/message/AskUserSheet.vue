@@ -178,7 +178,9 @@ function submit() {
 function skip() {
   picked.value = [];
   custom.value = "";
-  emit("skip");
+  // 必须带上 skipped：上层靠这个字段区分「跳过」和「回答了但没选」
+  // （以前 emit("skip") 不带参，answer 是 undefined，后端收到的只是「没有选择」）
+  emit("skip", { skipped: true });
 }
 </script>
 

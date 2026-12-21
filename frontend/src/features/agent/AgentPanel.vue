@@ -769,7 +769,7 @@ function handleToolCall(reply, tc) {
         title: "长期规则",
         question: "要记住这条长期规则吗？（之后每次对话都会生效）",
         options: [
-          { label: rule || "（这条规则是空的）", value: "yes", description: "点「记住」之后每次对话都遵守" },
+          { label: rule || "（这条规则是空的）", value: "yes", description: "之后每次对话都遵守" },
           { label: "不用", value: "no", description: "这次不用，之后不再追问" },
         ],
         multiple: false,
@@ -879,7 +879,10 @@ function onAskAnswer(reply, answer) {
   if (op.askKind === "remember") {
     const yes = !answer?.skipped && (answer?.picked || []).includes("yes");
     if (!yes) {
-      answerAsk(op, { picked: [], custom: "用户选择不记住", skipped: false })
+      // 带 dismissed 回传：后端据此记进「用户拒绝过」，之后同一件事不再追问。
+      // 以前这里发的是 custom: "用户选择不记住"，后端只当成普通回答——
+      // 拒绝没被记住，模型还因为读到「用户回答」而说「记住了」
+      answerAsk(op, { picked: [], custom: "", skipped: false, dismissed: true })
         .then(() => followStream());
       return;
     }

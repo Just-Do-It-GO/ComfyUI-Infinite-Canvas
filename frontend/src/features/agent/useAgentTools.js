@@ -1602,20 +1602,32 @@ async function stopGenerating(msg) {
   async function answerAsk(op, answer) {
     if (!op || op.state === "done") return;
     op.state = "done";
-    const payload = answer && answer.skipped
-      ? {
-          ok: true,
-          skipped: true,
-          message:
-            "用户跳过了这个问题，没有给出选择。不要重复问同一件事——"
-            + "按你认为最合理的方式继续，并在回复里说明你替他做了什么决定。",
-        }
-      : {
-          ok: true,
-          choice: String(answer?.custom || "").trim() || undefined,
-          picked: Array.isArray(answer?.picked) && answer.picked.length ? answer.picked : undefined,
-          message: "",
-        };
+    let payload;
+    if (answer && answer.dismissed) {
+      // 明确的「不要」：和跳过不同，这是用户对某个动作投了反对票。
+      // 后端按 dismissed 记进「拒绝过的规则」，之后同一件事不再追问；
+      // 模型也必须知道这是被拒绝，不能理解成「用户回答了一个选项」
+      payload = {
+        ok: true,
+        dismissed: true,
+        message: "用户明确选择不要这个操作。不要重复问，也不要说成已经执行了。",
+      };
+    } else if (answer && answer.skipped) {
+      payload = {
+        ok: true,
+        skipped: true,
+        message:
+          "用户跳过了这个问题，没有给出选择。不要重复问同一件事——"
+          + "按你认为最合理的方式继续，并在回复里说明你替他做了什么决定。",
+      };
+    } else {
+      payload = {
+        ok: true,
+        choice: String(answer?.custom || "").trim() || undefined,
+        picked: Array.isArray(answer?.picked) && answer.picked.length ? answer.picked : undefined,
+        message: "",
+      };
+    }
     if (!payload.message) {
       const parts = [];
       if (payload.picked) parts.push(`选了：${payload.picked.join("、")}`);
