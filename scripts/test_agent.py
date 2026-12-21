@@ -502,6 +502,30 @@ class AgentToolTests(unittest.TestCase):
         self.assertNotIn("run", enum)
         self.assertNotIn("wait", enum)
 
+    def test_run_node_refuses_duplicate_submit(self):
+        """已经在跑的节点，run_node 必须先拦下来，并告诉模型「想重跑就先停」。
+
+        真实场景：模型发现上一次跑错了，直接又 run 一次——
+        结果两份任务同时跑、产物互相覆盖，用户白等一倍时间。
+        stop_node 加进来之后还要有这一环，否则模型根本想不起来要先停。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        start = src.index('case "run_node"')
+        end = src.index('case "stop_node"')
+        block = src[start:end]
+        # 四种活跃状态都要认
+        for state in ("scheduling", "waiting", "queued", "running"):
+            self.assertIn(f'"{state}"', block, f"没识别 {state} 状态")
+        # 错误信息里必须给出下一步怎么做
+        self.assertIn("先 stop_node", block)
+        self.assertIn("用 inspect 看", block)
+        # 必须在真正提交（const submit = ...）之前拦
+        self.assertLess(
+            block.index("liveState"),
+            block.index("const submit ="),
+            "重复提交检查必须排在提交之前",
+        )
+
     def test_stop_node_exists_and_stops_downstream(self):
         """stop_node 必须存在，且默认连正在等它的下游一起停。
 

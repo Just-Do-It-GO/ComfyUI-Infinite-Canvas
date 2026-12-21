@@ -572,6 +572,22 @@ async function executeTool(name, args) {
       // 不在这里先拦，工具会回「已提交」、实际什么都没跑
       if (!node.data?.workflow) throw new Error(`节点「${args.nodeTitle}」还没有选择工作流`);
 
+      // 已经在跑 / 在排队 / 在等上游：再提交一次就是**第二份任务**，
+      // 两份都会跑完、产物互相覆盖，用户白等一倍时间。
+      // 典型场景：模型发现上一次做错了，直接又跑一次——这时该先 stop_node。
+      // 这里不替它决定（用户可能就是想再出一版），但要把这件事明确说出来，
+      // 并把「想重跑就先停」写在错误里，它才知道下一步怎么做
+      const liveState = String(graph.runStates?.[node.id]?.status || "");
+      if (["scheduling", "waiting", "queued", "running"].includes(liveState)) {
+        const label = { scheduling: "刚排上", waiting: "在等上游出图", queued: "在 ComfyUI 队列里排队", running: "正在跑" }[liveState];
+        throw new Error(
+          `「${args.nodeTitle}」现在${label}（${liveState}），再提交会变成两份任务同时跑、`
+          + "产物互相覆盖，用户白等一倍时间。"
+          + "如果上一次的结果不对、要重做：先 stop_node 停掉它（会连正在等它的下游一起停），再 run_node。"
+          + "如果只是想知道进度，用 inspect 看，不要重复提交。"
+        );
+      }
+
       // 运行前把必填项查一遍（提示词 + 没有默认值的字段），缺了就不许跑
       const blocked = await preflightRun(node);
       if (blocked) throw new Error(blocked);
