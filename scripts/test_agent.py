@@ -471,22 +471,196 @@ class AgentToolTests(unittest.TestCase):
         src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
         # canvas_ops 的 edge 分支里两者都要有
         start = src.index('case "canvas_ops"')
-        end = src.index('case "build_chain"')
+        end = src.index('case "disconnect_nodes"')
         block = src[start:end]
         self.assertIn("graph.addEdge(", block)
         self.assertIn("graph.inheritMedia", block, "canvas_ops 连线没继承素材")
+
+    def test_canvas_ops_builds_without_running(self):
+        """canvas_ops 只搭结构，不运行。
+
+        2026-12-21 的设计调整：它曾经把「搭结构」和「run」压在一次调用里，
+        于是所有 run 相关的时序问题（上游没跑、顺序反了、同一节点跑两次）
+        都只能靠代码去猜正确顺序——而顺序正确性依赖用户意图，猜不出来。
+
+        现在运行独立成 run_node：一次一个，模型按 inspect 看到的上游状态
+        决定先跑谁。画布状态机本身是健全的（上游在跑时提交下游，下游会等），
+        前提是上游先被提交出去。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        start = src.index('case "canvas_ops"')
+        end = src.index('case "disconnect_nodes"')
+        block = src[start:end]
+        self.assertNotIn("runShotNode", block, "canvas_ops 不许自己提交运行")
+        self.assertNotIn("const runOps", block)
+        self.assertNotIn("topoSortByEdges", block, "拓扑排序整套补丁应该已经删掉")
+        # 续写开关仍要自动补齐：这是机制性的（链上第二条起必须开），不是意图判断
+        self.assertIn("[sw.key]: true }", block)
+
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "canvas_ops")
+        enum = spec["function"]["parameters"]["properties"]["ops"]["items"]["properties"]["op"]["enum"]
+        self.assertNotIn("run", enum)
+        self.assertNotIn("wait", enum)
+
+    def test_run_node_reports_upstream_state(self):
+        """run_node 要把上游现状告诉模型：谁有产物、谁还没跑。
+
+        这是「上游没跑就拿空输入」那个坑的正解——不是加规则去拦（那会误伤纯文生图），
+        而是把客观事实说给模型，由它决定先跑谁。preflightRun 只看得到节点状态，
+        看不到用户原话，任何基于意图的判断都会在另一种组合下拦错。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("function describeUpstreams(node, graph)", src)
+        self.assertIn("还没有产物、也没在跑", src)
+        self.assertIn("先跑它，再跑本节点", src)
+        # 提交前就要算好，提交后状态已变
+        self.assertLess(
+            src.index("const upstreamInfo = describeUpstreams"),
+            src.index("const submit = (id) =>"),
+        )
+
+    def test_upstream_result_syncs_to_downstream(self):
+        """上游跑完、产物落定时，必须把新产物同步给下游。
+
+        2026-12-21 真实翻车：canvas_ops 一次搭好「四视图 → 视频段1/段2」，
+        工具报告说「连线成功、上游各 1 条」，用户看到的却是视频节点上没有参考图。
+        根因：inheritMedia 是在**建线那一刻**把上游已有素材复制到下游，
+        而 agent 搭链的顺序是「先建节点 → 连线 → 最后 run」，建线时上游还没产物，
+        inheritMedia 里 `if (!own.length) return` 直接返回，什么都没继承。
+        之后上游几十秒后跑完，没有任何机制再通知下游。
+        """
+        media = open(os.path.join(ROOT, "frontend/src/features/canvas/graph/useGraphMedia.js"), encoding="utf-8").read()
+        self.assertIn("function syncMediaToDownstream(sourceId)", media)
+        self.assertIn("syncMediaToDownstream", media.split("return {")[-1])
+        # inheritMedia 的「上游还没有素材就直接返回」是这次问题的源头，它本身的语义没错，
+        # 但必须有 syncMediaToDownstream 作为事后补同步
+        self.assertIn("if (!own.length) return;", media)
+
+        exe = open(os.path.join(ROOT, "frontend/src/features/canvas/graph/useGraphExecution.js"), encoding="utf-8").read()
+        self.assertIn("syncMediaToDownstream,", exe)
+        # 必须在产物写进节点之后调用
+        append_at = exe.index("appendItems(nodeId, items);")
+        sync_at = exe.index("syncMediaToDownstream?.(nodeId);")
+        self.assertLess(append_at, sync_at, "同步必须在产物落到节点之后")
+
+        graph = open(os.path.join(ROOT, "frontend/src/features/canvas/useGraph.js"), encoding="utf-8").read()
+        self.assertEqual(graph.count("syncMediaToDownstream,"), 2, "useGraph 要把它从 mediaApi 传到 execution")
+        # 上一版就是漏了 mediaApi 的解构，浏览器里直接 ReferenceError。
+        # 只查「出现过两次」不够——必须确认它真的出现在 mediaApi 的解构列表里
+        destructure = graph[graph.index("  } = mediaApi;"):]
+        head = graph[:graph.index("  } = mediaApi;")]
+        block = head[head.rindex("const {"):]
+        self.assertIn("syncMediaToDownstream", block, "mediaApi 解构里缺 syncMediaToDownstream，运行时会是 undefined")
+
+    def test_preflight_only_checks_objective_facts(self):
+        """preflightRun 只校验客观事实，不许按用户意图拦。
+
+        用户意图的形态是无穷多的，任何「在这种组合下必须拦」的规则都会在
+        另一种组合下拦错。踩过的坑：
+
+        A. 先给 2 个人物，让模型自己跑一张场景，再用 3 张图跑视频
+           → 场景节点没有上游、有下游，被「不许空跑」拦死
+        B. 只给 1 个场景，让模型自己补角色
+           → 角色节点没有上游、有下游，同样被拦死
+        C. 先跑一张 Q 版人物图，再做四视图（真实翻车）
+           → 起点节点没有上游、有下游，被拦死
+
+        这三件事都合法。preflightRun 能确定知道的只有：
+        绑没绑工作流、必填项填没填。其余交给模型——它看得到用户原话。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        start = src.index("async function preflightRun(node)")
+        end = src.index("\n}\n", src.index('return "";', start)) + 3
+        body = src[start:end]
+
+        # 只允许这两类判断
+        self.assertIn("还没有选择工作流", body)
+        self.assertIn("个必填项没填", body)
+
+        # 任何「看连线 / 看产物决定拦不拦」的痕迹都不许有
+        for banned in (
+            "downstreams.length",
+            "upstreams.length",
+            "inputMedia",
+            "mediaFields",
+            "hasOwn",
+        ):
+            self.assertNotIn(banned, body, "preflightRun 不许按节点状态推断用户意图：" + banned)
+
+    def test_recent_outputs_not_mistaken_for_user_upload(self):
+        """快照里的「最近产物」不能诱导模型把它当成用户刚发的图。
+
+        2026-12-21 真实翻车：用户说「用这个角色图」，模型去列了素材库
+        output 目录的最近文件，挑了一张更早的贴到画布上——
+        用户根本没发过那张图。
+        """
+        # 这段文案只在 output 目录有文件时才会出现，直接断言会跟着本机环境飘。
+        # 用假素材顶掉目录读取，专测文案本身
+        from unittest import mock
+
+        fake = [{"filename": f"old_{i}.png"} for i in range(3)]
+        route_state._canvas_snapshots["c-recent"] = {
+            "data": {"nodes": [{"id": "n1", "title": "A", "type": "workflow"}], "edges": []},
+            "ts": 0,
+            "seq": 0,
+        }
+        with mock.patch.object(route_messages._library, "_list_assets", return_value=fake):
+            ctx = route_messages._canvas_context("c-recent")
+        route_state._canvas_snapshots.pop("c-recent", None)
+        self.assertIn("最近产物", ctx)
+        # 必须说清「这份名单是共享池，不等于用户发的图」
+        self.assertIn("不一定是你这一轮生成的", ctx)
+        self.assertIn("不一定", ctx)
+        # prompt 里也要有对应规则
+        self.assertIn("素材库里有什么", prompts.CANVAS_PROMPT)
+    def test_continuation_switch_matches_real_fields(self):
+        """续写开关的识别必须能吃下线上真实字段表。
+
+        2026-12-21 真实翻车：MiniMax_H3_Ref 的开关字段是
+        {type:"switch", label:"续写开关"}，而旧正则只认「参考视频/参考/reference/video」，
+        四个字一个都没命中 → 自动补齐静默跳过 → 链搭了、开关是关的、第 2 段独立开头。
+        评测之所以一直绿，是因为假数据里把 label 写成了「参考视频」。
+        这里直接拿真实导出的字段结构核对，别再让假数据骗人。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("function pickContinuationSwitch", src)
+        # 真实字段表（/Users/yang/Downloads/MiniMax_H3_Ref.fields.json）
+        real = [
+            {"nodeId": "324", "key": "value", "type": "textarea", "label": "提示词", "primary": True},
+            {"nodeId": "334:333", "key": "switch", "type": "switch", "label": "续写开关"},
+            {"nodeId": "315", "key": "image_paths", "type": "image_list", "label": ""},
+            {"nodeId": "147:115", "key": "aspect_ratio", "type": "select", "label": "宽高比"},
+            {"nodeId": "147:132", "key": "value", "type": "number", "label": "时长"},
+            {"nodeId": "129", "key": "noise_seed", "type": "random", "label": "噪声种子"},
+            {"nodeId": "332", "key": "file", "type": "video", "label": "file"},
+        ]
+        # 语义名必须命中
+        re_line = re.search(r"const CONTINUATION_RE = (/.*?/i);", src).group(1)
+        pattern = re.compile(re_line.strip("/i").replace("\\", "\\"))
+        self.assertTrue(pattern.search("续写开关"), "「续写开关」必须能匹配上")
+        self.assertTrue(pattern.search("参考视频"))
+        # 评测假数据也必须是真实 label，不能再写「参考视频」
+        fake = open(os.path.join(ROOT, "scripts/eval_multiturn.py"), encoding="utf-8").read()
+        self.assertIn('"label": "续写开关"', fake, "评测假数据要用线上真实 label")
+        self.assertNotIn('"label": "参考视频"', fake)
 
     def test_tool_specs_follow_dsh_principles(self):
         """工具描述要短、规则放在参数上（DSH 的 tool-design 原则）"""
         specs = {row["function"]["name"]: row["function"] for row in specs_mod.TOOL_SPECS}
 
-        # 1) 原子工具存在且注册成写类 + 自动执行
-        self.assertIn("build_chain", specs)
-        self.assertIn("build_chain", specs_mod.WRITE_TOOLS)
-        self.assertIn("build_chain", specs_mod.AUTO_TOOLS)
-        bc = specs["build_chain"]["parameters"]
-        for key in ("workflow", "count", "prompts", "refs", "params", "chain", "run"):
-            self.assertIn(key, bc["properties"])
+        # 1) 建结构的原子工具存在且注册成写类 + 自动执行。
+        # build_chain 已经并进 canvas_ops：两个工具描述几乎可以互换，
+        # 模型面对两个都说「我干这个」的工具，选谁就是随机的
+        self.assertIn("canvas_ops", specs)
+        self.assertIn("canvas_ops", specs_mod.WRITE_TOOLS)
+        self.assertIn("canvas_ops", specs_mod.AUTO_TOOLS)
+        self.assertNotIn("build_chain", specs, "build_chain 应已并入 canvas_ops")
+        ops = specs["canvas_ops"]["parameters"]["properties"]["ops"]["items"]["properties"]
+        for key in ("node", "edge", "param", "prompt", "remove_edge"):
+            self.assertIn(key, ops["op"]["enum"])
+        # 运行不是 canvas_ops 的事：搭结构和执行分开，顺序由模型按上游状态决定
+        self.assertNotIn("run", ops["op"]["enum"])
+        self.assertNotIn("wait", ops["op"]["enum"])
 
         # 2) set_param 的 field 必须把「用 label 不用 key」写在参数上
         field_desc = specs["set_param"]["parameters"]["properties"]["field"]["description"]

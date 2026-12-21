@@ -237,6 +237,11 @@ const {
   addNode,
   slotInView,
   runShotNode,
+  // canvas_ops 连环 run 时要先同步占位再提交：
+  // 光按拓扑序调用不够，preflightRun 里的 await 会让出事件循环，
+  // 上游字段请求慢一点，下游就先占位提交了（时好时坏的根因）
+  markScheduling,
+  clearScheduling,
   ensureWorkflows,
   addEdge,
   inheritMedia,
@@ -963,6 +968,11 @@ provide("canvasGraph", {
   slotInView,
   reportCanvasSnapshot,
   runShotNode,
+  // canvas_ops 连环 run 时要先同步占位再提交：光按拓扑序调用不够，
+  // preflightRun 里的 await 会让出事件循环，上游字段请求慢一点，
+  // 下游就先占位提交了（「有时候出现、有时候正常」的根因）
+  markScheduling,
+  clearScheduling,
   ensureWorkflows,
   addEdge,
   inheritMedia,

@@ -120,7 +120,7 @@ class TurnState:
                     for name in op.get("nodes") or []:
                         target = ids.get(str(name), str(name))
                         self.prompts[target] = str(op.get("text") or "")
-        elif name == "build_chain":
+        elif name == "build_chain":  # 已并入 canvas_ops，保留给旧用例的桩
             # 一次建 N 段：这里要还原出「建了哪些节点、连了哪些线」，
             # 否则多轮断言会以为什么都没发生
             count = max(1, min(int(args.get("count") or 0), 20))
@@ -177,23 +177,25 @@ def _stub_read(name, args):
             {
                 "workflow": "MiniMax_H3_Ref",
                 "fields": [
-                    {"nodeId": "324", "key": "value", "type": "textarea", "label": "value"},
-                    {"nodeId": "332", "key": "file", "type": "video", "label": "file",
-                     "default": "A_guideVideo.mp4"},
-                    {"nodeId": "334:333", "key": "switch", "type": "switch", "label": "参考视频",
-                     "default": False},
-                    {"nodeId": "315", "key": "image_paths", "type": "image_list",
-                     "label": "image_paths", "default": "[]"},
+                    # 2026-12-21 从线上导出的真实字段表（MiniMax_H3_Ref.fields.json）。
+                    # 上一版这里把手写的「理想结构」当真数据用，续写开关标成
+                    # label:"参考视频"，而线上实际叫「续写开关」——评测全过，
+                    # 真机却从来没自动打开过续写开关。假数据必须照抄导出结果
+                    {"nodeId": "324", "key": "value", "type": "textarea", "label": "提示词",
+                     "primary": True},
+                    {"nodeId": "334:333", "key": "switch", "type": "switch", "label": "续写开关"},
+                    {"nodeId": "315", "key": "image_paths", "type": "image_list", "label": ""},
                     {"nodeId": "147:115", "key": "aspect_ratio", "type": "select",
-                     "label": "像素比例",
-                     "options": ["1:1 (Square)", "9:16 (Portrait Widescreen)",
-                                 "16:9 (Widescreen)", "21:9 (Ultrawide)"],
-                     "default": "16:9 (Widescreen)"},
-                    {"nodeId": "147:132", "key": "value", "type": "number", "label": "时长",
-                     "min": 1, "max": 15, "step": 1, "default": 12},
+                     "label": "宽高比",
+                     "options": ["1:1 (Square)", "2:3 (Portrait Photo)", "3:2 (Photo)",
+                                 "3:4 (Portrait Standard)", "4:3 (Standard)",
+                                 "9:16 (Portrait Widescreen)", "16:9 (Widescreen)",
+                                 "21:9 (Ultrawide)"]},
+                    {"nodeId": "147:132", "key": "value", "type": "number", "label": "时长"},
                     {"nodeId": "147:115", "key": "megapixels", "type": "number",
-                     "label": "百万像素", "default": 1.0},
-                    {"nodeId": "129", "key": "noise_seed", "type": "random", "label": "种子"},
+                     "label": "百万像素"},
+                    {"nodeId": "129", "key": "noise_seed", "type": "random", "label": "噪声种子"},
+                    {"nodeId": "332", "key": "file", "type": "video", "label": "file"},
                 ],
             },
             {

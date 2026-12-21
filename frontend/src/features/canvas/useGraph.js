@@ -155,7 +155,7 @@ export function useGraph() {
   });
   const {
     addEdge, appendItems, appendItemsToShot, applyNodeRatio, fitNodeToFirstMedia, importMedia,
-    inheritMedia, measureImage, measureVideo, placeClearBelow, snapshotMediaKeys,
+    inheritMedia, syncMediaToDownstream, measureImage, measureVideo, placeClearBelow, snapshotMediaKeys,
   } = mediaApi;
 
   // ------------------------------------------------------------ 视图与连线手势
@@ -303,6 +303,7 @@ export function useGraph() {
     applyNodeRatio,
     fitNodeToFirstMedia,
     appendItems,
+    syncMediaToDownstream,
     addEdge,
     trackConnectPointer,
     offConnect,

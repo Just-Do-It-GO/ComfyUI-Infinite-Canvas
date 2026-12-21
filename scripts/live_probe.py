@@ -116,7 +116,7 @@ def _simulate_frontend(canvas, command_id, name, args):
                       "data": {"title": title, "workflow": "", "params": {},
                                "mediaCount": 1, "inputCount": 0}})
         message = f"已在画布上新建图片节点「{title}」"
-    elif name == "build_chain":
+    elif name == "build_chain":  # 已并入 canvas_ops，保留给旧场景的桩
         count = max(1, min(int(args.get("count") or 0), 20))
         prefix = str(args.get("titlePrefix") or args.get("workflow") or "段")
         workflow = str(args.get("workflow") or "")
@@ -147,9 +147,86 @@ def _simulate_frontend(canvas, command_id, name, args):
                       "data": {"title": title, "workflow": "", "params": {},
                                "mediaCount": 0, "inputCount": 0}})
         message = f"已复制节点为「{title}」"
+    elif name == "canvas_ops":
+        # 画布上唯一的批量建结构工具（build_chain 已并入这里）。
+        # 不模拟它的话，脚本会回一句「已执行」但节点一个都没建，
+        # 后面的判定全错——之前「节点没建出来」的假象就是这个原因。
+        by_title = {str((n.get("data") or {}).get("title") or ""): n for n in nodes}
+        ids = {}
+        made = []
+        for op in args.get("ops") or []:
+            kind = str(op.get("op") or "")
+            if kind == "node":
+                key = str(op.get("id") or "")
+                title = str(op.get("title") or key)
+                workflow = "" if op.get("ref") else str(op.get("workflow") or "")
+                node = {"id": f"live-{len(nodes)}", "type": "workflow",
+                        "data": {"title": title, "workflow": workflow, "params": {},
+                                 "mediaCount": 1 if op.get("ref") else 0, "inputCount": 0}}
+                nodes.append(node)
+                by_title[title] = node
+                ids[key] = title
+                made.append(title)
+            elif kind in ("edge", "remove_edge"):
+                src = ids.get(str(op.get("from") or ""), str(op.get("from") or ""))
+                dst = ids.get(str(op.get("to") or ""), str(op.get("to") or ""))
+                if kind == "edge":
+                    edges.append({"source": src, "target": dst})
+                    # 和真实前端一致：连线会把上游产物继承成下游的输入素材。
+                    # 不模拟这一步的话，后面 inspect 会显示「有图但输入 0」，
+                    # 模型于是自己补连——那是脚本造出来的假象，不是产品问题
+                    up = by_title.get(src)
+                    down = by_title.get(dst)
+                    if up and down:
+                        up_media = int((up.get("data") or {}).get("mediaCount") or 0)
+                        if up_media:
+                            d = dict(down.get("data") or {})
+                            d["inputCount"] = int(d.get("inputCount") or 0) + up_media
+                            down["data"] = d
+                else:
+                    edges = [e for e in edges
+                             if not (e.get("source") == src and e.get("target") == dst)]
+            elif kind in ("prompt", "prompts"):
+                names = ([op.get("node")] if kind == "prompt"
+                         else list(op.get("nodes") or []))
+                for name_ in names:
+                    title = ids.get(str(name_), str(name_))
+                    node = by_title.get(title)
+                    if not node:
+                        continue
+                    data = dict(node.get("data") or {})
+                    params = dict(data.get("params") or {})
+                    params["prompt"] = str(op.get("text") or "")
+                    data["params"] = params
+                    node["data"] = data
+            elif kind == "param":
+                title = ids.get(str(op.get("node") or ""), str(op.get("node") or ""))
+                node = by_title.get(title)
+                if not node:
+                    continue
+                data = dict(node.get("data") or {})
+                params = dict(data.get("params") or {})
+                params[str(op.get("field") or "")] = op.get("value")
+                data["params"] = params
+                node["data"] = data
+        message = (f"已执行 {len(args.get('ops') or [])} 个操作，新建 {len(made)} 个节点："
+                   + "、".join(made)) if made else "已执行"
     elif name == "connect_nodes":
-        edges.append({"source": str(args.get("from") or ""), "target": str(args.get("to") or "")})
-        message = f"已连接「{args.get('from')}」→「{args.get('to')}」"
+        src, dst = str(args.get("from") or ""), str(args.get("to") or "")
+        edges.append({"source": src, "target": dst})
+        # 同上：真实前端连线时会继承上游素材，这里也要能体现出来
+        up = next((n for n in nodes if (n.get("data") or {}).get("title") == src), None)
+        down = next((n for n in nodes if (n.get("data") or {}).get("title") == dst), None)
+        fed = 0
+        if up and down:
+            up_media = int((up.get("data") or {}).get("mediaCount") or 0)
+            if up_media:
+                d = dict(down.get("data") or {})
+                d["inputCount"] = int(d.get("inputCount") or 0) + up_media
+                down["data"] = d
+                fed = d["inputCount"]
+        message = (f"已连接「{src}」→「{dst}」"
+                   + (f"，{dst} 现有 {fed} 张输入素材" if fed else ""))
     elif name == "disconnect_nodes":
         src, dst = str(args.get("from") or ""), str(args.get("to") or "")
         edges = [e for e in edges if not (e.get("source") == src and e.get("target") == dst)]
@@ -290,20 +367,41 @@ def show(label, calls, text, error):
         print(f"  回复：{text[:400].replace(chr(10), ' ')}")
 
 
-def _check_multi_segment(calls):
-    """多段视频：参考图必须连到每一段，段之间再串链"""
-    connects = [a for n, a in calls if n == "connect_nodes"]
-    if len(connects) < 3:
+def _check_multi_segment(calls, canvas="live-probe"):
+    """多段视频：参考图必须连到每一段，段之间再串链。
+
+    判定看**画布真实状态**，不看工具调用方式——新版连线全在 canvas_ops 里
+    完成，不再走 connect_nodes，按调用名去数边的话永远判失败
+    （这版判定就因此误报过一次）。
+    """
+    state = canvas_state(canvas)
+    nodes = {str(n.get("title") or ""): n for n in (state.get("nodes") or [])}
+    edges = [(str(e.get("source") or ""), str(e.get("target") or ""))
+             for e in (state.get("edges") or [])]
+    if not edges:
+        print("    （画布上没有连线）")
         return False
-    edges = [(str(a.get("from") or ""), str(a.get("to") or "")) for a in connects]
-    # 找出两个「段」节点
-    targets = [b for _a, b in edges]
-    seg2 = next((t for t in targets if "2" in t), "")
-    if not seg2:
+
+    # 两个视频节点：标题里带 1 / 2 的 H3 节点
+    videos = [t for t in nodes if nodes[t].get("workflow") == "MiniMax_H3_Ref"]
+    if len(videos) < 2:
+        print(f"    （只有 {len(videos)} 个视频节点：{videos}）")
         return False
-    # 必须有一条边同时指向段2，且来源不是段1（= 参考图也连过去了）
-    into2 = [a for a, b in edges if seg2 in b or b in seg2]
-    return len(into2) >= 2
+
+    # ① 段与段串链：v2 的上游里有 v1
+    seg1 = next((v for v in videos if "1" in v), "")
+    seg2 = next((v for v in videos if "2" in v), "")
+    chained = any(a == seg1 and b == seg2 for a, b in edges)
+    # ② 参考图连到每一段：除段1之外的每个视频节点，至少还有一条别的来边
+    ref_ok = all(
+        len([1 for _a, b in edges if b == v and _a != seg1]) >= 1
+        for v in videos if v != seg1
+    )
+    # ③ 段1 也要有参考图（不是拿空输入跑）
+    seg1_ref = any(b == seg1 for _a, b in edges)
+    print(f"    段链 {seg1}→{seg2}: {chained}；"
+          f"参考图连到每段: {ref_ok}；段1 有参考图: {seg1_ref}")
+    return chained and ref_ok and seg1_ref
 
 
 SCENES = [
@@ -360,7 +458,7 @@ def main():
             failed += 1
             continue
         show(scene["name"], calls, text, error)
-        ok = bool(scene["check"](calls)) and not error
+        ok = bool(scene["check"](calls, args.canvas)) and not error
         print(f"  {'✅ PASS' if ok else '❌ FAIL'}  用时 {round(time.time() - started)}s")
         if ok:
             passed += 1

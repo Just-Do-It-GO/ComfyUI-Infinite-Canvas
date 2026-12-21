@@ -4,6 +4,10 @@ import json
 import os
 from .paths import _data_dir, _settings_path
 
+# 工具调用轮数默认值：三处（本文件 / routes/agent/config.py / tools/specs.py）都引用这里，
+# 别再各写一份数字——漏改一处就是「面板显示 12、实际跑 8」
+DEFAULT_TOOL_ROUNDS = 12
+
 
 def _clean_keymap(raw):
     """快捷键改键结果：{ts, overrides: {actionId: [token, ...]}}
@@ -62,7 +66,7 @@ _AGENT_DEFAULT_PROVIDER = {
     # 输出上限（tokens），0 = 不传
     "max_tokens": 0,
     # 工具调用轮数上限（一次提问里模型最多连续调几轮工具）
-    "tool_rounds": 12,
+    "tool_rounds": DEFAULT_TOOL_ROUNDS,
     # 采样参数，None = 不传
     "temperature": None,
     "top_p": None,
@@ -173,7 +177,7 @@ def _clean_provider(raw, index=0):
         "context_tokens": _clamp_int(raw.get("context_tokens"), 4, 2048, 128),
         # 高级参数：填了才发，没填就是服务商默认
         "max_tokens": _clamp_int(raw.get("max_tokens"), 0, 200000, 0),
-        "tool_rounds": _clamp_int(raw.get("tool_rounds"), 1, 50, 12),
+        "tool_rounds": _clamp_int(raw.get("tool_rounds"), 1, 50, DEFAULT_TOOL_ROUNDS),
         "temperature": _clamp_float(raw.get("temperature"), 0.0, 2.0),
         "top_p": _clamp_float(raw.get("top_p"), 0.0, 1.0),
         "top_k": _clamp_int(raw.get("top_k"), 0, 100, 0),

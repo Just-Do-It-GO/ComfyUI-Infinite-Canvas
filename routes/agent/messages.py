@@ -465,6 +465,14 @@ def _canvas_context(canvas_id=None, detailed=True):
         "当前画布上的节点（每行开头引号里的才是节点名称，"
         "后面的「类型 / 工作流 / 产物 / 输入素材」只是说明，调用工具时不要带进 nodeTitle）："
     )
+    # 上游状态表：告诉模型「这个节点的上游出图了没有」。
+    # 画布规则是「上游在跑时提交下游，下游会等上游」，但上游**没开始跑**时
+    # 提交下游，下游会当独立任务跑（拿空输入）。这是机制事实，不是意图判断——
+    # 直接说给模型，它就能自己决定该先跑谁，不需要我们写规则去拦。
+    upstream_of = {}
+    for edge in data.get("edges") or []:
+        upstream_of.setdefault(str(edge.get("target")), []).append(str(edge.get("source")))
+    by_id = {str(n.get("id")): n for n in nodes}
     for node in nodes[:60]:
         title = node.get("title") or node.get("id")
         workflow = node.get("workflow")
@@ -486,7 +494,19 @@ def _canvas_context(canvas_id=None, detailed=True):
             if inputs:
                 parts.append(f"输入素材 {inputs} 张")
             media_str = "，" + "、".join(parts)
-        lines.append(f"- 「{title}」（类型: {node.get('type', '?')}{detail}{media_str}{param_str}）")
+        up_str = ""
+        ups = upstream_of.get(str(node.get("id"))) or []
+        if ups and node.get("type") == "workflow":
+            marks = []
+            for up_id in ups:
+                up = by_id.get(up_id) or {}
+                up_title = up.get("title") or up_id
+                up_media = _count_of(up.get("mediaCount"))
+                marks.append(f"「{up_title}」{'有产物' if up_media else '未运行'}")
+            up_str = "，上游: " + "、".join(marks)
+        lines.append(
+            f"- 「{title}」（类型: {node.get('type', '?')}{detail}{media_str}{up_str}{param_str}）"
+        )
     edges = data.get("edges") or []
     if edges:
         # 只给条数没法判断「谁连谁」，多步指令经常就错在这里，直接把拓扑列出来
@@ -506,8 +526,11 @@ def _canvas_context(canvas_id=None, detailed=True):
     if recent:
         lines.append(
             "最近产物（output 目录，最新在前）：" + "、".join(recent) + "。"
-            "用户说「刚才那张 / 上一张」但没给文件名时，从这份名单里挑，"
-            "拿不准再用 inspect 确认，不要猜一个不存在的文件名。"
+            "这是整个素材库最近的产出，**不一定是你这一轮生成的，也不一定是用户发的**——"
+            "里面可能混着更早的任务、别的画布、甚至别的会话留下的文件。"
+            "用户说「刚才那张」时**优先用你这一轮 generate 返回的文件名**；"
+            "只有你没有可用的返回、确实要翻旧文件时，才从这里挑，并且要用 inspect 核对后再用，"
+            "不要一看到列表里有图就当作用户刚发的图。"
         )
     return "\n".join(lines)
 

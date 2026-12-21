@@ -455,6 +455,46 @@ export function useGraphMedia({
     if (kept.length !== list.length) node.data.inputMedia = kept;
   }
 
+  // 上游跑完、产物落定时，把新产物同步给所有下游。
+  //
+  // 为什么必须有这一步：inheritMedia 是在**建线那一刻**把上游已有的素材
+  // 复制到下游的 inputMedia。但 canvas_ops / agent 搭链的典型顺序是
+  // 「先建节点 → 连线 → 最后才 run」，建线时上游还没产物、media 是空的，
+  // inheritMedia 直接 return（见上面 `if (!own.length) return`）。
+  // 等上游几十秒到几分钟跑完、产物回填到它自己身上时，没有任何机制再通知下游——
+  // 于是画布上有线、下游的输入素材却是空的，跑起来拿空输入出废片。
+  // 2026-12-21 真实翻车：四视图 → 视频段1/段2 的链就是这么断的。
+  //
+  // 只在「上游有了新产物」时补一次，不重复追加（按 id 去重）。
+  function syncMediaToDownstream(sourceId) {
+    const source = flow.findNode(sourceId) || nodes.value.find((item) => item.id === sourceId);
+    if (!source) return 0;
+    const own = source.data.media || [];
+    if (!own.length) return 0;
+    const targets = (edges.value || []).filter((edge) => edge.source === sourceId);
+    if (!targets.length) return 0;
+    const seenDown = new Set();
+    let synced = 0;
+    for (const edge of targets) {
+      if (seenDown.has(edge.target)) continue;
+      seenDown.add(edge.target);
+      const target = flow.findNode(edge.target) || nodes.value.find((item) => item.id === edge.target);
+      if (!target) continue;
+      const existing = target.data.inputMedia || [];
+      const seen = new Set(existing.map((item) => item.id));
+      const added = [];
+      for (const item of own) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        added.push({ ...item, sourceId });
+      }
+      if (!added.length) continue;
+      target.data.inputMedia = [...existing, ...added];
+      synced += 1;
+    }
+    return synced;
+  }
+
   // 监听连线被删除（手动删除校验，节点删除也会触发）。
   // 不能用 deep watch：拖动节点时 Vue Flow 每帧都在改连线的 sourceX/sourceY，
   // deep 会把全部连线深遍历一遍；只比较 id 拼接出的签名即可
@@ -540,7 +580,7 @@ export function useGraphMedia({
 
   return {
     addEdge, appendFilesToShot, appendItems, appendItemsToShot, appendMedia, applyNodeRatio, fitNodeToFirstMedia,
-    importMedia, inheritMedia, measureImage, measureVideo, placeClearBelow, setNodeMedia,
+    importMedia, inheritMedia, syncMediaToDownstream, measureImage, measureVideo, placeClearBelow, setNodeMedia,
     slotInView, snapshotMediaKeys, spawnChildNode,
   };
 }

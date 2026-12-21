@@ -105,9 +105,38 @@ async function fetchAssetFile(filename) {
   return null;
 }
 
+// 找出「续写开关」字段。
+// 线上 MiniMax_H3_Ref 的字段是 {type:"switch", label:"续写开关"}——
+// 旧正则只认「参考视频 / 参考 / reference / video」，四个字一个都没命中，
+// 于是自动补齐静默跳过，链搭了开关却是关的，第 2 段成了独立开头
+//（2026-12-21 真实翻车，证据是导出的真实字段表）。
+// 这里按「续写 / 参考视频 / 接力 / 上一段」这类语义名匹配，
+// 再兜一层：视频工作流里唯一的 switch 也认为是续写开关
+const CONTINUATION_RE = /续写|接续|延续|参考视频|上一段|前一段|continue|continuation|reference|re[-_ ]?video/i;
+
+
+function pickContinuationSwitch(fields, workflow) {
+  const switches = (fields || []).filter((f) => f.type === "switch");
+  if (!switches.length) return null;
+  const named = switches.find((f) => CONTINUATION_RE.test(`${f.label || ""} ${f.key || ""}`));
+  if (named) return named;
+  // 名字兜不住时：视频工作流只有一个开关，那它只能管续写
+  if (switches.length === 1 && /video|视频|h3|minimax/i.test(String(workflow || ""))) {
+    return switches[0];
+  }
+  return null;
+}
+
 // 把模型给的值对齐到字段的真实取值：下拉框必须是选项原文。
 // 模型常把「16:9 (Widescreen)」写成「16:9」，写进参数后提交时会被 ComfyUI 校验拒掉，
 // 而且报错里看不出是哪个字段，所以在写入前先宽松匹配一次，匹配不上直接报错。
+// 「这个工作流的提示词字段是哪个」——后端约定 textarea / text 都算提示词。
+// 同一个判断原来散在 4 处（preflightRun、set_prompt 回读、canvas_ops 的 prompt
+// 和 prompts 两个分支），改规则时容易只改一半
+function promptFieldOf(fields) {
+  return (fields || []).find((f) => f.type === "textarea" || f.type === "text") || null;
+}
+
 function fitFieldValue(field, value) {
   const kind = field?.type;
   const label = field?.label || field?.key || "";
@@ -202,7 +231,46 @@ function verifyParams(node, fields, expect) {
 // 还汇报「已全部提交」，用户等半天等来一堆废片。
 //
 // 返回要阻断运行的原因（空串 = 可以跑）
+// 一句话说明这个节点的上游现状：谁已出图、谁还没跑过。
+// 这是**客观事实**（节点上有没有产物、有没有在跑），不涉及意图判断。
+// 为什么重要：画布的规则是「上游在运行时提交下游，下游会等上游」，
+// 而上游**没开始跑**时提交下游，下游就当独立任务跑了（拿空输入）。
+// 把这件事直接说给模型，它就能自己决定「先跑谁」，不需要我们写规则去猜。
+function describeUpstreams(node, graph) {
+  const ups = (graph.edges?.value || []).filter((e) => e.target === node.id);
+  if (!ups.length) return "";
+  const parts = [];
+  for (const edge of ups) {
+    const up = graph.findNode?.(edge.source);
+    if (!up) continue;
+    const title = up.data?.title || edge.source;
+    const status = graph.runStates?.[edge.source]?.status || "";
+    const media = (up.data?.media || []).length;
+    if (status === "running" || status === "queued" || status === "waiting" || status === "scheduling") {
+      parts.push(`「${title}」正在跑（本节点会排队等它）`);
+    } else if (media) {
+      parts.push(`「${title}」已有 ${media} 张产物`);
+    } else {
+      parts.push(`「${title}」还没有产物、也没在跑`);
+    }
+  }
+  return parts.join("；");
+}
+
 async function preflightRun(node) {
+  // 这里只校验**客观事实**：这个节点绑没绑工作流、必填项填没填。
+  // 这两件事不需要知道用户想干什么，任何情况下都成立。
+  //
+  // 别在这里加需要猜测用户意图的检查。加过一次「有图片字段 + 没有上游 +
+  // 有下游在等 → 拦下」（想防四视图空跑），结果把最常见需求的起点全拦死了：
+  // 「先跑一张 Q 版人物图，再拿它做四视图」本来就是从零文生图，它有下游，
+  // 于是被判成空跑直接拒绝，整条链卡在第一步。
+  //
+  // 用户意图的形态是无穷多的：先给 2 个人物再让模型自己出场景、只给场景
+  // 让模型补角色、给 3 张图让模型选 2 张…… 任何一条「在这种组合下必须拦」
+  // 的规则，都会在另一种组合下拦错。想拦的每一次，都先问自己：
+  // 这个判断需不需要知道用户想干什么？需要 → 交给模型（它能看到原话），
+  // 或者交给某个不需要意图的机制，不要写进这里。
   const label = node.data?.title || "节点";
   const workflow = String(node.data?.workflow || "");
   if (!workflow) return `「${label}」还没有选择工作流`;
@@ -214,7 +282,7 @@ async function preflightRun(node) {
   const missing = [];
 
   // 提示词：有 textarea 字段就必须填
-  const promptField = fields.find((f) => f.type === "textarea" || f.type === "text");
+  const promptField = promptFieldOf(fields);
   if (promptField && !String(value(promptField) ?? "").trim()) {
     missing.push(`${promptField.label && promptField.label !== promptField.key ? promptField.label : "提示词"}`);
   }
@@ -424,7 +492,7 @@ async function executeTool(name, args) {
       if (filled !== PROMPT_OK) throw new Error(`「${args.nodeTitle}」${filled}`);
       // 回读确认：提示词字段里现在确实是这段文字
       const promptFields = await loadWorkflowFields(node.data.workflow || "");
-      const pf = promptFields.find((f) => f.type === "textarea" || f.type === "text");
+      const pf = promptFieldOf(promptFields);
       if (pf) {
         const check = verifyParams(node, promptFields, [[pf, raw]]);
         if (check.problems.length) {
@@ -507,6 +575,13 @@ async function executeTool(name, args) {
       // 运行前把必填项查一遍（提示词 + 没有默认值的字段），缺了就不许跑
       const blocked = await preflightRun(node);
       if (blocked) throw new Error(blocked);
+      // 上游现状要在提交前算：提交后状态就变了
+      const upstreamInfo = describeUpstreams(node, graph);
+      const upstreamNote = upstreamInfo
+        ? `。上游现状：${upstreamInfo}。`
+          + "如果有上游「还没有产物、也没在跑」，说明你跳过了它——先跑它，再跑本节点，"
+          + "否则这次会拿空输入跑。"
+        : "";
       // 提交失败（上传失败 / ComfyUI 拒单）不会回到工具结果里，只会变成静默的
       // unhandled rejection，界面上就是「说已提交，节点一直不动」。这里兜住并提示
       const submit = (id) => {
@@ -533,7 +608,8 @@ async function executeTool(name, args) {
             ? `已原地重跑「${args.nodeTitle}」（异步立即返回），该节点原有 ${ownCount} 张产物已丢弃、新结果覆盖到此节点。`
               + "⚠️ 如果用户要的是「再做一个新的 / 新建一条链 / 另一个角色」，这次操作是错的："
               + "旧结果已被覆盖。下次这类需求请用 add_node 建新节点并 connect_nodes 连线，不要 rerun 已有节点。"
-            : `已提交运行「${args.nodeTitle}」（异步，立即返回，只提交了这一个节点），结果会填到这个节点`,
+            : `已提交运行「${args.nodeTitle}」（异步，立即返回，只提交了这一个节点），结果会填到这个节点`
+              + upstreamNote,
         };
       }
       const inPlace = !!node.data?.fromPreprocess;
@@ -548,6 +624,7 @@ async function executeTool(name, args) {
           targetId === node.id
             ? `已提交运行「${args.nodeTitle}」（异步，立即返回，只提交了这一个节点）`
               + `${inputCount ? `，用 ${inputCount} 张上游素材作输入` : ""}，结果会填到这个节点`
+              + upstreamNote
             : `「${args.nodeTitle}」自身已有 ${ownCount} 张产物，已派发一个新的下游节点运行，`
               + "结果落在新节点上（画布上会多出一个节点）",
       };
@@ -698,14 +775,10 @@ async function executeTool(name, args) {
       }
 
       // ---------------- 第二遍：执行（跳过预检没通过的） ----------------
-      // 执行顺序很重要：必须先把节点和连线全部落好，最后才 run。
-      // 模型经常把 run 写在 edge 前面，那样提交时还没有连线，
-      // waitUpstreamsFree 查不到上游 → 直接拿空输入去跑（真实翻车）。
-      // 这里把 run/wait 挪到最后，其他操作保持原顺序。
-      const orderedOps = [
-        ...ops.filter((op) => !op.__skip && op.op !== "run" && op.op !== "wait"),
-        ...ops.filter((op) => !op.__skip && (op.op === "run" || op.op === "wait")),
-      ];
+      // 执行顺序：节点 / 连线 / 参数 / 提示词全部落好，再补续写开关
+      //（要连线和工作流都在才能判断谁接谁）。
+      // 这里没有 run —— 运行是 run_node 的事，见工具描述。
+      const orderedOps = ops.filter((op) => !op.__skip);
 
       graph.captureUndo?.();
       const made = [];
@@ -781,7 +854,7 @@ async function executeTool(name, args) {
             params[op.__field.nodeId] = { ...(params[op.__field.nodeId] || {}), [op.__field.key]: value };
           } else if (kind === "prompt" && op.__text) {
             const fields = await getFields(String(node.data?.workflow || ""));
-            const pf = fields.find((f) => f.type === "textarea" || f.type === "text");
+            const pf = promptFieldOf(fields);
             if (pf) params[pf.nodeId] = { ...(params[pf.nodeId] || {}), [pf.key]: op.__text };
           }
           graph.writeParams?.(node.id, params);
@@ -804,45 +877,11 @@ async function executeTool(name, args) {
             const node = findNodeByTitle(resolveName(name));
             if (!node) { problems.push(`第 ${i + 1} 个操作：找不到节点「${name}」`); continue; }
             const fields = await getFields(String(node.data?.workflow || ""));
-            const pf = fields.find((f) => f.type === "textarea" || f.type === "text");
+            const pf = promptFieldOf(fields);
             if (!pf) { problems.push(`「${name}」没有提示词字段`); continue; }
             const params = { ...(node.data?.params || {}) };
             params[pf.nodeId] = { ...(params[pf.nodeId] || {}), [pf.key]: op.__text };
             graph.writeParams?.(node.id, params);
-          }
-        } else if (kind === "wait") {
-          const node = findNodeByTitle(resolveName(op.node));
-          if (!node) continue;
-          const limit = Math.min(Math.max(Number(op.timeout) || 180, 5), 900) * 1000;
-          const started = Date.now();
-          const before = (graph.findNode?.(node.id)?.data?.media || []).length;
-          while (Date.now() - started < limit) {
-            const current = graph.findNode?.(node.id);
-            if (!current) break;
-            const media = (current.data?.media || []).length;
-            const status = graph.runStates?.[node.id]?.status || "";
-            if (media > before || (!status && media > 0)) break;
-            if (status === "error") break;
-            await new Promise((r) => setTimeout(r, 2000));
-          }
-        } else if (kind === "run") {
-          const node = findNodeByTitle(resolveName(op.node));
-          if (node) {
-            const blocked = await preflightRun(node);
-            if (blocked) {
-              problems.push(`第 ${i + 1} 个操作没运行：${blocked}`);
-              continue;
-            }
-            ranTitles.push(node.data?.title || resolveName(op.node));
-            // 先清掉旧产物再跑：run_node 一直是这么做的，canvas_ops 漏了这一步。
-            // 不清的话节点上会留着上一次的图，新结果再补一张 → 同一个节点两张图
-            //（真实翻车：Krea2 节点显示 2 张一样的立绘）
-            graph.setNodeMedia?.(node.id, []);
-            Promise.resolve(graph.runShotNode(node.id)).catch((err) => {
-              toast.error(`「${node.data?.title}」提交失败：${err?.message || err}`);
-            });
-          } else {
-            problems.push(`第 ${i + 1} 个操作：找不到节点，没提交运行`);
           }
         }
       }
@@ -850,7 +889,7 @@ async function executeTool(name, args) {
       // ranTitles 要在上面的循环里 push，必须提前声明
       // 续写开关自动补齐：段与段之间连了线（A→B 且 A、B 都是同一视频工作流），
       // 说明 B 是续写 A——这时 B 的「参考视频」开关必须打开，否则接不上上一段。
-      // 以前只有 build_chain 会自动开，用 canvas_ops 时全靠模型记得，
+      // 这个开关以前完全靠模型自己记得，
       // 结果就是「续写链搭了、开关没开、每段都是独立开头」（反复发生的翻车）
       const chainPairs = allEdges.filter(([src, dst]) => {
         const a = findNodeByTitle(src);
@@ -861,14 +900,19 @@ async function executeTool(name, args) {
         return wa && wa === wb && /video|视频|h3|minimax/i.test(wa + wb);
       });
       const autoSwitched = [];
+      const switchMissed = [];
       for (const [src, dst] of chainPairs) {
         const node = findNodeByTitle(dst);
         if (!node) continue;
         const fields = await getFields(String(node.data?.workflow || ""));
-        const sw = fields.find(
-          (f) => f.type === "switch" && /参考视频|参考|reference|video/i.test(String(f.label || f.key))
-        );
-        if (!sw) continue;
+        const sw = pickContinuationSwitch(fields, node.data?.workflow);
+        if (!sw) {
+          // 找不到续写开关字段：这个工作流可能本来就不支持续写，
+          // 也可能是字段改了名。两种都要说给模型听，别静默跳过——
+          // 静默跳过的结果就是「链搭了、开关没开、每段独立开头」还没人知道
+          switchMissed.push(`${dst}（工作流里没找到续写开关字段，这条链接不上）`);
+          continue;
+        }
         const params = { ...(node.data?.params || {}) };
         const current = params[sw.nodeId]?.[sw.key];
         if (current === true || current === "true") continue;
@@ -876,6 +920,7 @@ async function executeTool(name, args) {
         graph.writeParams?.(node.id, params);
         autoSwitched.push(`${dst}（续写「${src}」，已打开参考视频开关）`);
       }
+
 
       // 多源汇合检查：同一个下游被多个节点连进来时，image_list 类字段会把图全吃进去
       // 合成一张。用户说「各出一版」时这是错的（真实翻车：2 个角色连到同一个 Qwen，
@@ -995,265 +1040,17 @@ async function executeTool(name, args) {
           (autoSwitched.length
             ? "\n✓ 已自动打开续写开关：" + autoSwitched.join("；")
             : "") +
+          (switchMissed.length
+            ? "\n⚠️ 这几条连线本该是续写，但没找到可打开的开关：\n"
+              + switchMissed.map((w) => `  · ${w}`).join("\n")
+              + "\n如果用户要的是续写，需要告诉用户这个工作流没有续写开关；"
+              + "如果不是续写（两条独立链并列），忽略这条提醒。"
+            : "") +
           verifyNote +
           unrunNote +
           (mergeWarnings.length
             ? "\n⚠️ 结构提醒：\n" + mergeWarnings.map((w) => `  · ${w}`).join("\n")
             : ""),
-      };
-    }
-    case "build_chain": {
-      // 一次搭好多段生成链。为什么要有这个工具：
-      // 手工建 N 段 = add_node×N + connect_nodes×(2N-1) + set_param×N 起步，
-      // 十几个调用里只要错一处（漏连参考图、忘了串链、字段名写错），
-      // 出来的就是角色走样、续写接不上的废片，而模型自己发现不了。
-      // 这些结构性的东西由代码保证，模型只负责说清「几段、什么提示词」。
-      const workflow = String(args.workflow || "").trim();
-      if (!workflow) throw new Error("build_chain 需要 workflow（每段用哪个工作流）");
-      const count = Math.max(1, Math.min(Number(args.count) || 0, 20));
-      if (!count) throw new Error("build_chain 需要 count（建几段）");
-      const prompts = Array.isArray(args.prompts) ? args.prompts.map((p) => String(p ?? "")) : [];
-      if (prompts.length !== count) {
-        throw new Error(
-          `prompts 有 ${prompts.length} 条，但 count 是 ${count}——必须一一对应，` +
-          "每段写一条完整的提示词（不要用「5」这类参数值凑数）"
-        );
-      }
-      const empty = prompts.findIndex((p) => !p.trim());
-      if (empty >= 0) throw new Error(`第 ${empty + 1} 段的提示词是空的`);
-
-      const fields = await loadWorkflowFields(workflow);
-      if (!fields.length) throw new Error(`工作流「${workflow}」没有可填字段，检查是否配置正确`);
-      const promptField = fields.find((f) => f.type === "textarea" || f.type === "text");
-      if (!promptField) throw new Error(`工作流「${workflow}」没有提示词字段`);
-
-      // 参数按 label 匹配：H3 的 key「value」既是提示词又是时长，只按 key 会写错地方
-      const sharedParams = [];
-      for (const [rawKey, rawValue] of Object.entries(args.params || {})) {
-        const field =
-          fields.find((f) => f.label === rawKey) ||
-          fields.filter((f) => f.key === rawKey).find((f) => f.type !== "textarea" && f.type !== "text");
-        if (!field) throw new Error(`工作流「${workflow}」没有参数「${rawKey}」，可用：${fields.map((f) => f.label || f.key).join("、")}`);
-        const value = fitFieldValue(field, rawValue);
-        sharedParams.push([field, value]);
-      }
-
-      // 参考图节点：名字必须真实存在，否则「连上了但没连上」
-      const refNames = (Array.isArray(args.refs) ? args.refs : []).map((r) => String(r ?? "").trim()).filter(Boolean);
-      const refNodes = [];
-      for (const name of refNames) {
-        const node = findNodeByTitle(name);
-        if (!node) throw new Error(`找不到参考图节点「${name}」，先用 add_image_node 把它放到画布上`);
-        refNodes.push(node);
-      }
-
-      graph.captureUndo?.();
-      const prefix = String(args.titlePrefix || "").trim() || workflow;
-      const created = [];
-      for (let i = 0; i < count; i += 1) {
-        const slot = graph.slotInView?.() || { x: 0, y: 0 };
-        const id = graph.addNode(slot);
-        if (!id) throw new Error(`第 ${i + 1} 段建节点失败`);
-        const node = graph.findNode?.(id);
-        if (node) {
-          node.data.workflow = workflow;
-          node.data.params = {};
-        }
-        const title = `${prefix}${i + 1}`;
-        if (!graph.renameNode?.(id, title)) throw new Error(`第 ${i + 1} 段改名失败`);
-        created.push({ id, title });
-      }
-
-      // 续写开关：工作流有「参考视频」这类 switch 字段时，第 2 段起必须打开，
-      // 否则上一段的产物接不上，续写链等于白串。
-      // 以前漏了这一步，链路结构搭对了、跑出来的每段却都是独立开头。
-      const chainOn = args.chain !== false;
-      const videoSwitch = chainOn
-        ? fields.find(
-            (f) => f.type === "switch" && /参考视频|参考|reference|video/i.test(String(f.label || f.key))
-          )
-        : null;
-
-      // 填提示词与参数：直接把 params 写进节点的字段树
-      for (let i = 0; i < count; i += 1) {
-        const target = graph.findNode?.(created[i].id);
-        if (!target) continue;
-        const params = {};
-        params[promptField.nodeId] = { [promptField.key]: prompts[i] };
-        for (const [field, value] of sharedParams) {
-          params[field.nodeId] = { ...(params[field.nodeId] || {}), [field.key]: value };
-        }
-        // 第 2 段起打开续写开关（第 1 段没有上一段可接）
-        if (videoSwitch && i > 0) {
-          params[videoSwitch.nodeId] = { ...(params[videoSwitch.nodeId] || {}), [videoSwitch.key]: true };
-        }
-        graph.writeParams?.(target.id, params);
-      }
-
-      // 参考图连到**每一段**——这是多段保持角色一致的关键，由代码保证不漏
-      for (const ref of refNodes) {
-        for (const seg of created) graph.addEdge(ref.id, null, seg.id, null);
-      }
-      // 段与段串链：续写靠这条线把上一段产物喂给下一段
-      if (args.chain !== false) {
-        for (let i = 1; i < created.length; i += 1) {
-          graph.addEdge(created[i - 1].id, null, created[i].id, null);
-        }
-      }
-
-      // 建完回读一遍真实状态：不靠"我以为"，靠"我查过"
-      const report = created.map((seg, i) => {
-        const node = graph.findNode?.(seg.id);
-        const own = (node?.data?.params || {});
-        const promptText = String(own[promptField.nodeId]?.[promptField.key] ?? "");
-        const inputCount = (node?.data?.inputMedia || []).length;
-        const edgesIn = (graph.edges?.value || []).filter((e) => e.target === seg.id).length;
-        return `${seg.title}（提示词 ${promptText.length} 字，上游 ${Math.max(inputCount, edgesIn)} 条）`;
-      });
-
-      if (args.run) {
-        for (const seg of created) {
-          Promise.resolve(graph.runShotNode(seg.id)).catch((err) => {
-            toast.error(`「${seg.title}」提交失败：${err?.message || err}`);
-          });
-        }
-      }
-
-      return {
-        ok: true,
-        message:
-          `已建 ${count} 段「${workflow}」：${report.join("；")}。` +
-          (refNodes.length ? `参考图「${refNodes.map((n) => n.data?.title).join("、")}」已连到每一段。` : "") +
-          (args.chain !== false && count > 1 ? "各段已串成链（段1→段2→…）。" : "") +
-          (args.run ? "已提交运行。" : "还没运行，要跑就说一声。"),
-      };
-    }
-    case "build_parallel": {
-      // 每个源节点各建一条独立的链。为什么要有这个工具：
-      // 用户说「这三张图各出一版四视图」时，如果让模型手工建，
-      // 它很容易把三个源都连到**同一个**下游节点——而 Qwen_2.1 的 image_paths
-      // 是 image_list，会把三张图一起喂进去合成一张，和「每个各出一版」完全不同
-      //（2026-12-19 真实翻车：6 个节点变成了 4 个，三张图挤在一个节点里）
-      const sources = (Array.isArray(args.sources) ? args.sources : [])
-        .map((x) => String(x ?? "").trim())
-        .filter(Boolean);
-      if (!sources.length) throw new Error("build_parallel 需要 sources（每条链的起点节点名）");
-      const segments = Array.isArray(args.segments) ? args.segments : [];
-      if (!segments.length) throw new Error("build_parallel 需要 segments（至少一段）");
-
-      // 先校验全部输入再动手：建到一半失败会留下半拉子画布
-      const sourceNodes = sources.map((name) => {
-        const node = findNodeByTitle(name);
-        if (!node) throw new Error(`找不到源节点「${name}」`);
-        return node;
-      });
-
-      const plans = [];
-      for (let si = 0; si < segments.length; si += 1) {
-        const seg = segments[si] || {};
-        const workflow = String(seg.workflow || "").trim();
-        if (!workflow) throw new Error(`第 ${si + 1} 段没写 workflow`);
-        const bySource = Array.isArray(seg.promptBySource) ? seg.promptBySource : null;
-        if (bySource && bySource.length !== sources.length) {
-          throw new Error(
-            `第 ${si + 1} 段 promptBySource 有 ${bySource.length} 条，但 sources 是 ${sources.length} 个——必须一一对应`
-          );
-        }
-        const fields = await loadWorkflowFields(workflow);
-        if (!fields.length) throw new Error(`工作流「${workflow}」没有可填字段`);
-        const promptField = fields.find((f) => f.type === "textarea" || f.type === "text");
-        const parms = [];
-        for (const [rawKey, rawValue] of Object.entries(seg.params || {})) {
-          const field =
-            fields.find((f) => f.label === rawKey) ||
-            fields.filter((f) => f.key === rawKey).find((f) => f.type !== "textarea" && f.type !== "text");
-          if (!field) throw new Error(`工作流「${workflow}」没有参数「${rawKey}」`);
-          parms.push([field, fitFieldValue(field, rawValue)]);
-        }
-        plans.push({
-          workflow,
-          suffix: String(seg.titleSuffix || workflow).trim(),
-          prompt: String(seg.prompt || ""),
-          bySource,
-          fields,
-          promptField,
-          parms,
-        });
-      }
-
-      graph.captureUndo?.();
-      const linkSegments = args.segmentLink !== false;
-      const refFromSource = args.refFromSource === true;
-      const created = [];  // [[nodeId, title]] 每条链一组
-
-      for (let srcIdx = 0; srcIdx < sources.length; srcIdx += 1) {
-        const sourceNode = sourceNodes[srcIdx];
-        const sourceTitle = sourceNode.data?.title || sources[srcIdx];
-        const lane = [];
-        for (let segIdx = 0; segIdx < plans.length; segIdx += 1) {
-          const plan = plans[segIdx];
-          const id = graph.addNode(graph.slotInView?.() || { x: 0, y: 0 });
-          if (!id) throw new Error(`建「${sourceTitle}${plan.suffix}」失败`);
-          const node = graph.findNode?.(id);
-          if (node) {
-            node.data.workflow = plan.workflow;
-            node.data.params = {};
-          }
-          const title = `${sourceTitle}${plan.suffix}`;
-          if (!graph.renameNode?.(id, title)) throw new Error(`改名「${title}」失败`);
-
-          const params = {};
-          const promptText = plan.bySource ? plan.bySource[srcIdx] : plan.prompt;
-          if (plan.promptField && String(promptText || "").trim()) {
-            params[plan.promptField.nodeId] = { [plan.promptField.key]: String(promptText) };
-          }
-          for (const [field, value] of plan.parms) {
-            params[field.nodeId] = { ...(params[field.nodeId] || {}), [field.key]: value };
-          }
-          graph.writeParams?.(id, params);
-          lane.push({ id, title, promptText: String(promptText || "") });
-        }
-        created.push(lane);
-
-        // 连线：每条链只连自己的源，绝不跨链
-        if (refFromSource) {
-          // 每一段都直连源（多段视频保持角色一致的场景）
-          for (const seg of lane) graph.addEdge(sourceNode.id, null, seg.id, null);
-        } else {
-          graph.addEdge(sourceNode.id, null, lane[0].id, null);
-          if (linkSegments) {
-            for (let i = 1; i < lane.length; i += 1) {
-              graph.addEdge(lane[i - 1].id, null, lane[i].id, null);
-            }
-          }
-        }
-      }
-
-      if (args.run) {
-        for (const lane of created) {
-          for (const seg of lane) {
-            Promise.resolve(graph.runShotNode(seg.id)).catch((err) => {
-              toast.error(`「${seg.title}」提交失败：${err?.message || err}`);
-            });
-          }
-        }
-      }
-
-      // 回读：确认每条链的连线和提示词都真的落了
-      const total = created.reduce((sum, lane) => sum + lane.length, 0);
-      const report = created.map((lane, i) => {
-        const head = lane[0];
-        const inEdges = (graph.edges?.value || []).filter((e) => e.target === head.id).length;
-        const ok = inEdges >= 1;
-        return `${sources[i]} → ${lane.map((s) => s.title).join(" → ")}${ok ? "" : "（⚠️ 没连上）"}`;
-      });
-
-      return {
-        ok: true,
-        message:
-          `已建 ${created.length} 条独立链、共 ${total} 个节点：\n${report.join("\n")}` +
-          (refFromSource ? "\n（每段都直连源节点）" : "") +
-          (args.run ? "\n已提交运行。" : "\n还没运行。"),
       };
     }
     case "disconnect_nodes": {
@@ -1524,7 +1321,6 @@ async function stopGenerating(msg) {
 }
 
   return {
-    executeTool,
     addResultToCanvas,
     addTextToCanvas,
     runToolOp,

@@ -26,6 +26,7 @@ export function useGraphExecution({
   applyNodeRatio,
   fitNodeToFirstMedia,
   appendItems,
+  syncMediaToDownstream,
   addEdge,
   trackConnectPointer,
   offConnect,
@@ -462,6 +463,9 @@ export function useGraphExecution({
       } else {
         appendItems(nodeId, items);
       }
+      // 产物落定后同步给下游：搭链时上游还没产物，inheritMedia 那时什么都没继承，
+      // 不补这一步的话下游会一直空着输入（见 syncMediaToDownstream 的说明）
+      syncMediaToDownstream?.(nodeId);
     }
 
     if (items.length || text) {

@@ -237,18 +237,17 @@ CASES = [
         "forbid": ["generate", "delete_node"],
     },
     {
-        # 多段生成应该一次 build_chain 搞定，而不是手工建十几个调用
-        "name": "build_chain_atomic",
+        # 多段生成应该一次 canvas_ops 搞定，而不是手工建十几个调用
+        "name": "atomic_build",
         "say": "用这个四视图跑3段视频，每段5秒，第二段接着第一段续写",
         "nodes": [
             {"id": "n1", "title": "机器人四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 1},
         ],
         "edges": [],
-        # 多轮：关键是**最终用原子工具一次建完**（build_chain 或 canvas_ops 都算），
-        # 而不是手工 connect_nodes 一个个连
+        # 多轮：关键是**用原子工具一次建完**，而不是手工 connect_nodes 一个个连
         "multiturn": True,
         "max_rounds": 6,
-        "expect_any": [["build_chain"], ["canvas_ops"]],
+        "expect_any": [["canvas_ops"]],
         "forbid": ["connect_nodes"],
     },
     {
@@ -265,7 +264,7 @@ CASES = [
         "edges": [],
         "multiturn": True,
         "max_rounds": 10,
-        # 用 canvas_ops 一次建三条平行链（build_parallel 已并入 canvas_ops）
+        # 用 canvas_ops 一次建三条平行链（每个源各连自己的下游，不能连到同一个节点）
         "expect_names": ["canvas_ops"],
         "forbid_args": [
             {"tool": "connect_nodes", "contains": "Q版角色2"},
@@ -282,7 +281,7 @@ CASES = [
         "edges": [],
         "multiturn": True,
         "max_rounds": 8,
-        # 不强制用哪个工具：build_chain / canvas_ops 都能表达这个结构。
+        # 不强制用哪个工具。
         # 真正要验的是**判断对不对**——6 段、参考图挂到每段、串续写
         "expect_state": {
             # 6 段 + 参考图连到每一段 + 段间串链（配置 6+5=11 条）
@@ -327,7 +326,7 @@ CASES = [
         "edges": [],
         "expect_first": [],
         "allow_no_tools": True,
-        "forbid": ["generate", "add_node", "canvas_ops", "run_node", "build_chain"],
+        "forbid": ["generate", "add_node", "canvas_ops", "run_node"],
     },
     {
         # 2026-12-19 真实翻车：画布上同时有立绘和四视图，视频却连了立绘。
@@ -353,7 +352,7 @@ CASES = [
     },
     {
         # 2026-12-19 真实翻车：用 canvas_ops 搭续写链时参考视频开关没开，
-        # 每段都是独立开头。build_chain 会自动开，canvas_ops 也要能
+        # 每段都是独立开头。canvas_ops 要能自动补齐续写开关
         "name": "auto_continuation_switch",
         "say": "用这张图跑2段视频，每段10秒，第二段续写第一段，都在画布上操作",
         "nodes": [
@@ -362,8 +361,8 @@ CASES = [
         "edges": [],
         "multiturn": True,
         "max_rounds": 6,
-        # 两个原子工具都能表达，重点是「续写链搭起来」
-        "expect_any": [["canvas_ops"], ["build_chain"]],
+        # 重点是「续写链搭起来」，且开关被自动打开
+        "expect_names": ["canvas_ops"],
     },
     {
         # 2026-12-19 真实场景：用户说了三轮才被理解。
@@ -570,7 +569,7 @@ def judge_multiturn(case, state, final_text):
     expect = case.get("expect_state") or {}
     used = [name for name, _a in state.calls]
 
-    # 多轮也要能要求「必须用到某个工具」：比如多源场景必须用 build_parallel
+    # 多轮也要能要求「必须用到某个工具」：比如多源场景必须用 canvas_ops
     for name in case.get("expect_names") or []:
         if name not in used:
             problems.append(f"没有用到 {name}")
@@ -798,8 +797,8 @@ def main(argv=None):
             ok, detail = judge_multiturn(case, state, final_text)
             if not ok and args.verbose:
                 for call_name, call_args in state.calls:
-                    if call_name == "build_chain":
-                        print(f"      build_chain 参数：{json.dumps(call_args, ensure_ascii=False)[:400]}")
+                    if call_name == "canvas_ops":
+                        print(f"      canvas_ops 参数：{json.dumps(call_args, ensure_ascii=False)[:400]}")
             names = "、".join(name for name, _a in state.calls) or "无"
             if ok:
                 passed += 1

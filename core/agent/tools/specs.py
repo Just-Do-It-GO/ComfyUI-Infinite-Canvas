@@ -4,11 +4,13 @@
 见 core/agent/prompt.py 的模块说明。
 """
 
+from ...settings import DEFAULT_TOOL_ROUNDS
+
 
 # 工具循环上限：防止模型失控连续调用。
-# 这里只是兜底：正常走每个连接配置里的 tool_rounds（routes/agent/config.py），
-# 两处默认值要一起改
-MAX_TOOL_ROUNDS = 12
+# 只是兜底：正常走每个连接配置里的 tool_rounds，默认值统一由
+# core.settings.DEFAULT_TOOL_ROUNDS 决定，不要在这里另写数字
+MAX_TOOL_ROUNDS = DEFAULT_TOOL_ROUNDS
 
 
 # ---------------------------------------------------------------- 工具 schema
@@ -218,7 +220,7 @@ TOOL_SPECS = [
                             "默认 rerun：原地重跑，新结果覆盖本节点（绝大多数情况用这个）。"
                             "dispatch：派一个新下游节点出来，原节点保留，画布上会多一个节点——"
                             "只有用户明确说「接着往下生成」才用。"
-                            "用户说「弄个新的 / 再来一个」时别调本工具，改用 add_node 或 build_chain。"
+                            "用户说「弄个新的 / 再来一个」时别调本工具，改用 add_node 或 canvas_ops。"
                         ),
                     },
                 },
@@ -253,81 +255,20 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
-            "name": "build_chain",
-            "description": (
-                "**一次调用搭好多段生成链**：建 N 个同工作流的节点、把参考图连到每一个、"
-                "段与段串成链（段1→段2→…）、填提示词和参数。"
-                "用户说「用这张图跑 3 段视频」「这几张图连续生 5 张」这类多段需求时用它，"
-                "不要手工 add_node × N + connect_nodes × (2N-1) + set_param × N——"
-                "那样十几个调用里必错一处。"
-                "建完会返回每个节点的实际状态，可以直接接着 run_node。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "workflow": {
-                        "type": "string",
-                        "description": "每一段用的工作流名称（分段用不同工作流时改用 add_node 手工建）",
-                    },
-                    "count": {
-                        "type": "integer",
-                        "description": "建几段",
-                    },
-                    "titlePrefix": {
-                        "type": "string",
-                        "description": "节点名前缀，会拼成「前缀1」「前缀2」…；不填用工作流名",
-                    },
-                    "prompts": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            "每段的提示词，**长度必须等于 count**。"
-                            "每段内容不同时就一条条写；内容相同也要重复写 count 次。"
-                            "不要填「5」「5秒」这种参数值。"
-                        ),
-                    },
-                    "refs": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": (
-                            "参考图节点名（画布上已有的图片节点）。"
-                            "填了就会连到**每一段**——这是多段保持角色一致的关键。"
-                        ),
-                    },
-                    "params": {
-                        "type": "object",
-                        "description": (
-                            "每段共用的参数，键用 inspect 返回的 **label**（如「时长」「百万像素」「像素比例」），"
-                            "不要用 key——同一工作流里 key 可能重名（H3 的 value 既是提示词又是时长）。"
-                        ),
-                    },
-                    "chain": {
-                        "type": "boolean",
-                        "description": "是否把各段串成链（段1→段2→…，用于视频续写）。默认 true",
-                    },
-                    "run": {
-                        "type": "boolean",
-                        "description": "建完是否直接运行。默认 false，先让用户看结构再跑",
-                    },
-                },
-                "required": ["workflow", "count", "prompts"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "canvas_ops",
             "description": (
-                "**按顺序执行一串画布操作**：建节点、连线、设参数、填提示词、运行、断线、删节点。\n"
-                "这是画布上的「通用操作台」——任何结构都能用它一次表达出来：\n"
-                "  · 多段视频：建 6 个节点 + 参考图连到每段 + 段间串链 + 填参数提示词 + 跑\n"
+                "**搭画布结构**：建节点、连线、设参数、填提示词、断线、删节点。\n"
+                "这是画布上**唯一**的批量建结构工具——多节点结构用它一次表达出来：\n"
+                "  · 多段视频：建 6 个节点 + 参考图连到每段 + 段间串链 + 填参数提示词\n"
                 "  · 平行链：3 个源各建一个下游、各自连自己的源\n"
                 "  · 复杂编排：每段用不同参考图、续写关系任意中断\n"
                 "全部操作在**一次调用里原子执行**：先整体校验，有一条不合法就全都不动，"
-                "不会建一半留个烂摊子。执行完返回每个节点的实际状态。\n"
-                "**不要**用 add_node / connect_nodes 一个一个手动建复杂结构——"
-                "十几个调用里必错一处。简单单步操作用对应的小工具更省事。"
+                "不会建一半留个烂摊子。执行完返回每个节点的实际状态，并自动补齐"
+                "续写链的参考视频开关。\n"
+                "**它只搭结构，不运行**（没有 run 操作）。要出结果再用 run_node 逐个提交——"
+                "先跑上游、再跑下游，这样下游才等得到上游的产物。\n"
+                "**不要**用 add_node / connect_nodes 一个一个手动搭多节点结构——"
+                "十几个调用里必错一处；单个没接线的节点才用 add_node。"
             ),
             "parameters": {
                 "type": "object",
@@ -341,7 +282,7 @@ TOOL_SPECS = [
                                 "op": {
                                     "type": "string",
                                     "enum": ["node", "edge", "param", "prompts", "prompt",
-                                             "run", "wait", "copy", "remove_edge", "remove_node"],
+                                             "copy", "remove_edge", "remove_node"],
                                     "description": "操作类型",
                                 },
                                 "id": {
@@ -643,7 +584,6 @@ WRITE_TOOLS = {
     "attach_media",
     "add_image_node",
     "remember_instruction",
-    "build_chain",
     "canvas_ops",
 }
 
@@ -657,8 +597,7 @@ AUTO_TOOLS = {
     "disconnect_nodes",
     "attach_media",
     "add_image_node",
-    # 建多段链 = 把上面这些手动操作打包成一次调用，同样进撤销栈，一起放开
-    "build_chain",
+    # 建结构 = 把上面这些手动操作打包成一次调用，同样进撤销栈，一起放开
     "canvas_ops",
     # 跑工作流也不损失数据，只是耗时，一起放开
     "run_node",
