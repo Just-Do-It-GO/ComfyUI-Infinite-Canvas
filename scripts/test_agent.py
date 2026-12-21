@@ -1965,6 +1965,26 @@ def _fake_media(count):
 
 # ---------------------------------------------------------------- 回合互斥
 class RefusedInstructionTests(unittest.TestCase):
+    def test_restating_rule_unblocks_refusal(self):
+        """用户拒绝了之后又明确立规矩，应该放行——否则永远记不上。
+
+        2026-12-21 真实反馈：拒绝过「以后跑四视图用 Qwen2.1」之后再说一遍，
+        模型一直回「你之前选择过不记录」，用户没法翻案。
+        """
+        restate = route_chat._user_restates_rule
+        self.assertTrue(restate([{"role": "user", "text": "以后跑四视图的内容默认用 Qwen2.1 工作流"}]))
+        self.assertTrue(restate([{"role": "user", "text": "记一下：以后跑图都默认用默认分辨率"}]))
+        # 纠正一次做法不是立规矩
+        self.assertFalse(restate([{"role": "user", "text": "分辨率不用这么低，跑图就用工作流默认的"}]))
+        self.assertFalse(restate([{"role": "user", "text": "这次用 9:16"}]))
+
+    def test_accepting_clears_previous_refusal(self):
+        """用户这次点了「记住」，之前的拒绝记录就该作废"""
+        route_chat._remember_refused(self.SID, "以后跑四视图默认用 Qwen2.1")
+        self.assertTrue(route_chat._is_refused(self.SID, "以后跑四视图默认用 Qwen2.1"))
+        route_chat._forget_refused(self.SID, "以后跑四视图默认用 Qwen2.1")
+        self.assertFalse(route_chat._is_refused(self.SID, "以后跑四视图默认用 Qwen2.1"))
+
     """用户点过「忽略」的长期规则，之后不再发起弹窗。
 
     2026-12-20 真实对话：用户一句「分辨率不用这么低，跑图就用工作流默认的」

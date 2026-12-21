@@ -148,6 +148,43 @@ def _remember_refused(session_id, text):
     _REFUSED_INSTRUCTIONS[session_id] = rows[-20:]
 
 
+def _user_restates_rule(raw_messages):
+    """用户这一轮是不是在**主动**交代一条规则，而不是在纠正某次操作。
+
+    用来决定「之前拒绝过的规则要不要再拦一次」：
+      · 「分辨率不用这么低，跑图就用默认的」——纠正这次的做法，不拦不行（会反复弹）
+      · 「以后跑四视图默认用 Qwen2.1」——明确在立规矩，该让他记上
+
+    判据看两点：带「记住 / 记一下」这类记忆动词，或者带「以后 / 今后 / 每次 / 一律」
+    这类跨会话时间词。只说「不用这么低」不算。
+    """
+    last = next(
+        (m for m in reversed(raw_messages or [])
+         if isinstance(m, dict) and m.get("role") == "user"),
+        None,
+    )
+    if not last:
+        return False
+    ask = str(last.get("content") or last.get("text") or "").strip()
+    if not ask:
+        return False
+    if _RULE_ASK_RE.search(ask):
+        return True
+    return bool(_RULE_BODY_RE.search(ask))
+
+
+def _forget_refused(session_id, text):
+    """用户这次点了「记住」：把之前的拒绝记录清掉，别让旧决定继续拦着"""
+    key = _instruction_key({"instruction": text})
+    if not session_id or not key:
+        return
+    rows = [row for row in _refused_of(session_id) if not _same_instruction(row, key)]
+    if rows:
+        _REFUSED_INSTRUCTIONS[session_id] = rows
+    else:
+        _REFUSED_INSTRUCTIONS.pop(session_id, None)
+
+
 def _is_refused(session_id, text):
     """这件事用户已经忽略过了"""
     key = _instruction_key({"instruction": text})
@@ -1371,8 +1408,15 @@ async def agent_chat(request):
                                 }
                             # 这件事用户在这个会话里已经点过忽略：不再弹第二遍。
                             # 弹窗只在用户明确要求「记住」时该出现；他连着说三次
-                            # 「分辨率不用这么低」只是在提要求，不是要立规矩
-                            elif _is_refused(session_id, str(args.get("instruction") or "")):
+                            # 「分辨率不用这么低」只是在提要求，不是要立规矩。
+                            # 但用户这一轮要是又在**明确立规矩**（「以后跑四视图…」），
+                            # 说明他改主意了——这条要放行，否则永远记不上
+                            #（2026-12-21 真实反馈：拒绝了之后再说一遍，模型一直回
+                            #  「你之前选择过不记录」，用户没法翻案）
+                            elif (
+                                _is_refused(session_id, str(args.get("instruction") or ""))
+                                and not _user_restates_rule(raw_messages)
+                            ):
                                 done_before = {
                                     "message": (
                                         "这条规则用户之前已经选择不记了，不要再发起确认，也不要再问他"
@@ -1457,10 +1501,12 @@ async def agent_chat(request):
                                 instruction_done["text"] = str(args.get("instruction") or "")
                                 # 点「忽略」= 明确不要这条规则：按会话记住，
                                 # 之后相同的事不再发起弹窗，也不再追问「要记吗」
+                                instruction_text = str(args.get("instruction") or "")
                                 if info_done.get("dismissed"):
-                                    _remember_refused(
-                                        session_id, str(args.get("instruction") or "")
-                                    )
+                                    _remember_refused(session_id, instruction_text)
+                                elif not (info_done.get("error") or info_done.get("refused")):
+                                    # 用户这次点了「记住」，之前拒绝过的同一条就此作废
+                                    _forget_refused(session_id, instruction_text)
                             # 前端执行完（或被忽略 / 超时）回传结果：过程流原地收尾
                             info = result if isinstance(result, dict) else {}
                             write_ok = not (info.get("error") or info.get("dismissed"))
