@@ -270,7 +270,7 @@ class AgentToolTests(unittest.TestCase):
         for expected in ("inspect", "generate", "show_asset", "view_asset", "delete_node"):
             self.assertIn(expected, names)
         # 画布写的三个语义必须分开，别再让模型拿 attach_media 冒充「把图放到画布上」
-        for expected in ("add_image_node", "attach_media", "connect_nodes", "disconnect_nodes"):
+        for expected in ("place_asset", "attach_media", "connect_nodes", "disconnect_nodes"):
             self.assertIn(expected, names)
             # 写类工具要经前端执行；漏登记的会变成「模型调了但没人做」
             self.assertIn(expected, specs_mod.WRITE_TOOLS)
@@ -582,6 +582,56 @@ class AgentToolTests(unittest.TestCase):
             block.index("const submit ="),
             "重复提交检查必须排在提交之前",
         )
+
+    def test_media_node_accepts_audio_and_video(self):
+        """把素材放上画布要支持音频 / 视频，不能只认图片。
+
+        真实翻车（2026-12-21）：用户说「把刚刚跑出来的歌丢画布上去」，
+        place_asset 报「图片没挂上去」，attach_media 也失败，
+        agent 最后让用户把节点删掉——那个节点本来是好的。
+
+        原来的实现是：从 /view 把整个文件下载下来、构造成 File，
+        再交给 appendMedia —— 那等于下载一遍又上传一遍（文件本来就在服务器的
+        output/ 里），而且画布按 MIME 前缀判断类型，/view 对 .flac 经常不给
+        有效 Content-Type，文件就被静默丢掉了。
+
+        现在只取素材引用、走 itemsFromRefs（按扩展名判断类型），
+        不下载不上传，也不依赖 Content-Type。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        # 引用路径：不再下载文件本体
+        self.assertIn("async function findAssetRef(filename)", src)
+        self.assertNotIn("fetchAssetFile", src, "不该再把文件整个拉下来")
+        self.assertIn("graph.itemsFromRefs?.([assetRef])", src)
+
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "place_asset")
+        desc = spec["function"]["description"]
+        self.assertIn("音频", desc, "工具描述要说清音频也行")
+        self.assertIn("视频", desc)
+
+        # 失败后不能让模型建议删节点：节点是好的，补挂素材就行
+        self.assertIn("节点是好的，不用删", src)
+
+    def test_place_asset_builds_text_node_for_txt(self):
+        """把 .txt 放到画布上，要建成文本节点，不是素材节点。
+
+        素材节点按图片 / 视频 / 音频归类，guessKind 对未知后缀兜底成 image——
+        .txt 走那条路会建出一个装着「坏掉的图」的节点，而且不报错，
+        是静默的错误展示，比失败更糟。
+
+        画布本来就有专门的文本节点（type: "text"，只装正文、不绑工作流），
+        后端也把 txt / md / csv / log 单独归成 text 一档，接上去就行。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("TEXT_FILE_RE", src)
+        self.assertIn("graph.spawnPromptNode?.(slot)", src, "文本要走文本节点")
+        # 正文从 /view 读出来写进节点
+        self.assertIn("await res.text()", src)
+
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "place_asset")
+        desc = spec["function"]["description"]
+        self.assertIn("文本", desc)
+        self.assertIn("文本节点", desc)
 
     def test_stop_works_before_prompt_exists(self):
         """中断要在「还没有 prompt_id」时也生效。

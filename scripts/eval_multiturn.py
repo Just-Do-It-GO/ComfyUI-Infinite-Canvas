@@ -20,7 +20,7 @@ agent_tools = importlib.import_module("infcanvas.core.agent.tools")
 # 写类工具的桩返回：说得像真的，模型才会继续往下走
 _STUB_OK = {
     "add_node": "已新建节点",
-    "add_image_node": "已在画布上新建图片节点",
+    "place_asset": "已在画布上新建素材节点",
     "set_prompt": "提示词已设置",
     "set_param": "参数已设置",
     "connect_nodes": "已连接",
@@ -52,7 +52,7 @@ def _simulate_write(name, args):
         detail = f"「{args.get('nodeTitle', '')}」模式 {args.get('mode', 'rerun')}"
     elif name in ("connect_nodes", "disconnect_nodes"):
         detail = f"「{args.get('from', '')}」→「{args.get('to', '')}」"
-    elif name == "add_image_node":
+    elif name == "place_asset":
         detail = f"「{args.get('title') or args.get('filename', '')}」"
     return f"{label}{detail}"
 
@@ -84,7 +84,7 @@ class TurnState:
         self.calls.append((name, args))
         if name == "add_node":
             self.nodes.append((args.get("title", ""), args.get("workflow", "")))
-        elif name == "add_image_node":
+        elif name == "place_asset":
             title = args.get("title") or args.get("filename", "")
             self.nodes.append((title, ""))
             self.images.append(args.get("filename", ""))

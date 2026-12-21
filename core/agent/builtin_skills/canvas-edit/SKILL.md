@@ -47,7 +47,7 @@ Keep everything else identical — face, hair, pose, lighting, background, compo
 
 ## 与画布节点的区别
 
-用户说「直接在画布上操作」时走节点（`add_image_node` 放图 → `add_node` 建编辑节点 → `connect_nodes` → `run_node`）；
+用户说「直接在画布上操作」时走节点（`place_asset` 放素材 → `add_node` 建编辑节点 → `connect_nodes` → `run_node`）；
 只说「改一下」时走 `generate` 更省事，产物直接出在对话里。
 
 ## 常见错误

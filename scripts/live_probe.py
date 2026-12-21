@@ -110,7 +110,7 @@ def _simulate_frontend(canvas, command_id, name, args):
             }
         )
         message = f"已新建节点「{title}」"
-    elif name == "add_image_node":
+    elif name == "place_asset":
         title = str(args.get("title") or args.get("filename") or "")
         nodes.append({"id": f"live-{len(nodes)}", "type": "workflow",
                       "data": {"title": title, "workflow": "", "params": {},

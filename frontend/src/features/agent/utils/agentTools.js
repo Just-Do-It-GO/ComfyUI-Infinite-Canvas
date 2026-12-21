@@ -14,7 +14,7 @@ const TOOL_LABELS = {
   disconnect_nodes: "断开连线",
   delete_node: "删除节点",
   attach_media: "挂载素材",
-  add_image_node: "图片放入画布",
+  place_asset: "素材放入画布",
   remember_instruction: "记住长期指令",
   inspect: "查看信息",
   // 合并进 inspect 之前的工具名，技能文件里可能还在用
@@ -47,6 +47,16 @@ const VIEW_KINDS = [
     verb: "查看音频",
   }],
 ];
+
+// 素材的中文类型名词：图像 / 视频 / 音频 / 文本。
+// 工具标签和描述都靠它换说法——"图片放入画布"用在 .flac 上很怪
+export function mediaNounOf(filename) {
+  const name = String(filename || "");
+  if (/\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(name)) return "视频";
+  if (/\.(mp3|wav|flac|ogg|m4a|aac)$/i.test(name)) return "音频";
+  if (/\.(txt|json|md)$/i.test(name)) return "文本";
+  return "图片";
+}
 
 export function viewKindOf(filename) {
   const name = String(filename || "");
@@ -145,7 +155,7 @@ export function stepSummary(name, args) {
   const nodeTitle = opts.nodeTitle || opts.title;
   if (nodeTitle) return `${base} · ${nodeTitle}`;
   if (opts.from && opts.to) return `${base} · ${opts.from} → ${opts.to}`;
-  // 其余带文件名的工具（add_image_node / attach_media / show_asset 的单个文件）
+  // 其余带文件名的工具（place_asset / attach_media / show_asset 的单个文件）
   // 同样先截短：一行之内要同时放下动作和文件名
   if (opts.filename) return `${base} · ${ellipsisName(opts.filename)}`;
   return base;
@@ -330,8 +340,8 @@ export function toolArgsDesc(name, args) {
       return `删除「${args.nodeTitle}」`;
     case "attach_media":
       return `「${args.nodeTitle}」挂载 ${args.filename}`;
-    case "add_image_node":
-      return `画布新建图片节点 ${args.filename}`;
+    case "place_asset":
+      return `画布新建${mediaNounOf(args.filename)}节点 ${args.filename}`;
     case "remember_instruction":
       return `记住这条规则：${args.instruction || ""}`;
     case "inspect":

@@ -133,22 +133,32 @@ function nodeNotFound(title) {
 }
 
 // 按文件名从素材库取回 File 对象（input / output 都找）
-async function fetchAssetFile(filename) {
-  for (const type of ["input", "output"]) {
-    const params = new URLSearchParams({ type, q: filename, limit: "10" });
+// 在素材库里按文件名找一份素材，返回它的引用（不下载文件本身）。
+//
+// 以前这里会把整个文件从 /view 拉下来构造 File，再交给 appendMedia——
+// 那等于：从服务器下载一遍 → 再 postMedia 上传回去一遍。
+// 文件本来就在服务器的 output/ 里，绕浏览器一整圈纯属浪费，
+// 几十 MB 的音频 / 视频尤其明显。
+// 而且 /view 对 .flac 这类文件经常不给有效 Content-Type，
+// 画布按 MIME 前缀判断素材归属时就认不出，文件被静默丢掉
+//（2026-12-21 真实翻车：音频挂不上画布）。
+// 现在只取引用：itemsFromRefs 按扩展名判断类型，既不上传也不依赖 MIME。
+// 纯文本素材：放上画布时应该是**文本节点**，不是素材节点。
+// 后端把 txt / md / csv / log 单独归成 text 一档（core/library.py 的 _TEXT_EXTS），
+// 画布这边也有专门的文本节点（type: "text"，只装正文、不绑工作流）。
+const TEXT_FILE_RE = /\.(txt|md|csv|log)$/i;
+
+async function findAssetRef(filename) {
+  for (const scope of ["input", "output"]) {
+    const params = new URLSearchParams({ type: scope, q: filename, limit: "10" });
     const data = await fetchAssets(params).catch(() => null);
     const hit = (data?.files || []).find((a) => a.filename === filename);
     if (!hit) continue;
-    // 原图走 ComfyUI 的 /view 接口
-    const viewParams = new URLSearchParams({
+    return {
       filename: hit.filename,
       subfolder: hit.subfolder || "",
-      type: hit.type || type,
-    });
-    const fileRes = await fetch(`/view?${viewParams.toString()}`);
-    if (!fileRes.ok) continue;
-    const blob = await fileRes.blob();
-    return new File([blob], filename, { type: blob.type || "image/png" });
+      type: hit.type || scope,
+    };
   }
   return null;
 }
@@ -920,9 +930,11 @@ async function executeTool(name, args) {
           }
           if (!graph.renameNode?.(nodeId, title)) throw new Error(`改名「${title}」失败`);
           if (ref) {
-            const file = await fetchAssetFile(ref);
-            if (file) graph.appendMedia?.(nodeId, [file]);
-            else problems.push(`第 ${i + 1} 个操作：素材库里找不到「${ref}」，节点建了但没挂上图`);
+            // 只取引用、不上传：文件本来就在服务器上
+            const assetRef = await findAssetRef(ref);
+            const items = assetRef ? (graph.itemsFromRefs?.([assetRef]) || []) : [];
+            if (items.length) graph.appendItems?.(nodeId, items);
+            else problems.push(`第 ${i + 1} 个操作：素材库里找不到「${ref}」，节点建了但没挂上素材`);
           }
           made.push({ title, nodeId });
           createdHere.add(nodeId);
@@ -1314,34 +1326,75 @@ async function executeTool(name, args) {
         message: `已把「${text}」写入长期指令，之后每次对话都会生效（用户可在「模型配置 → 长期指令」里修改）`,
       };
     }
-    case "add_image_node": {
-      // 真正「把图放到画布上」：新建一个只装图、不绑工作流的图片节点。
+    case "place_asset": {
+      // 把一份素材摆到画布上：新建一个只装素材、不绑工作流的节点。
       // 和 attach_media 的区别就在这——那个是把文件塞进已有节点的输入，画布上不多东西
-      const file = await fetchAssetFile(args.filename);
-      if (!file) throw new Error(`素材库里找不到「${args.filename}」，先用 inspect 确认真实文件名`);
+      const assetRef = await findAssetRef(args.filename);
+      if (!assetRef) {
+        throw new Error(`素材库里找不到「${args.filename}」，先用 inspect 确认真实文件名`);
+      }
       const slot = graph.slotInView?.() || { x: 0, y: 0 };
+
+      // 文本素材：建成**文本节点**，正文就是文件内容。
+      // 不能走素材节点那条路——那边按图片 / 视频 / 音频归类，
+      // .txt 会被兜底成 image，节点显示成一张坏掉的图（静默的错误展示）
+      if (TEXT_FILE_RE.test(String(args.filename || ""))) {
+        const viewParams = new URLSearchParams({
+          filename: assetRef.filename,
+          subfolder: assetRef.subfolder || "",
+          type: assetRef.type || "output",
+        });
+        const res = await fetch(`/view?${viewParams.toString()}`);
+        if (!res.ok) throw new Error(`读取文本素材「${args.filename}」失败`);
+        const text = await res.text();
+        const id = graph.spawnPromptNode?.(slot);
+        if (!id) throw new Error("在画布上新建文本节点失败");
+        const node = graph.findNode?.(id);
+        if (!node) throw new Error("文本节点建好了但找不到它");
+        node.data.text = text;
+        const title = String(args.title || "").trim()
+          || String(assetRef.filename || args.filename).replace(/\.[a-z0-9]+$/i, "");
+        // autoTitle 关掉，否则产物落定时会被文件名覆盖
+        node.data.title = title;
+        node.data.autoTitle = false;
+        return {
+          ok: true,
+          message:
+            `已在画布上新建文本节点「${title}」，正文是 ${args.filename} 的内容（${text.length} 字）。` +
+            "文本节点不绑工作流，可以连线给工作流节点当输入。",
+        };
+      }
+
       graph.captureUndo?.();
       const id = graph.addNode(slot);
-      if (!id) throw new Error("在画布上新建图片节点失败");
-      // 图片节点不绑工作流：它是纯素材容器，绑了工作流反而会让它去跑图
+      if (!id) throw new Error("在画布上新建素材节点失败");
+      // 素材节点不绑工作流：它是纯容器，绑了工作流反而会让它去跑图
       const node = graph.findNode?.(id);
       if (node) {
         node.data.workflow = "";
         node.data.params = {};
       }
-      // 传 File 本身而不是 {...file}：展开会把 File 变成普通对象，
-      // 丢失原型上的 type 取值语义，appendMedia → filesToPlaceholders 里
-      // file.type.startsWith(...) 直接抛 "Cannot read properties of undefined"（2026-12-18 实测）
-      const ok = graph.appendMedia?.(id, [file]);
-      if (!ok) throw new Error(`节点建好了但图片没挂上去：${args.filename}`);
-      const title = String(args.title || "").trim() || String(file.name || args.filename);
+      // 只写引用、不上传：itemsFromRefs 按扩展名判断图片 / 视频 / 音频，
+      // 不需要下载文件、也不依赖 /view 返回的 Content-Type
+      const items = graph.itemsFromRefs?.([assetRef]) || [];
+      const ok = items.length ? graph.appendItems?.(id, items) : false;
+      if (!ok) {
+        // 节点已经建出来了：告诉模型「节点还在」，别建议用户删掉重来——
+        // 修的方式是补挂素材，不是删节点（2026-12-21 真实反馈：
+        // 挂音频失败后 agent 让用户删节点，那个节点本来是好的）
+        throw new Error(
+          `节点「${args.title || args.filename}」建好了，但素材 ${args.filename} 没挂上去。`
+          + "节点是好的，不用删——可以先 inspect 确认素材库里的真实文件名，或者换个格式重试。"
+        );
+      }
+      const title = String(args.title || "").trim() || String(assetRef.filename || args.filename);
       const applied = graph.renameNode?.(id, title);
-      if (!applied) throw new Error(`图片节点建好了但改名「${title}」失败`);
+      if (!applied) throw new Error(`素材节点建好了但改名「${title}」失败`);
       return {
         ok: true,
         message:
-          `已在画布上新建图片节点「${title}」，装着 ${args.filename}。` +
-          "要让它给下游供图，用 connect_nodes 把这个节点连给下游工作流节点，然后只跑下游。",
+          `已在画布上新建素材节点「${title}」，装着 ${args.filename}。` +
+          "要让它把素材传给下游工作流，用 connect_nodes 把这个节点连给下游，然后只跑下游。",
       };
     }
     case "attach_media": {
@@ -1355,12 +1408,14 @@ async function executeTool(name, args) {
         const list = upstream.map((e) => `「${names.get(e.source) || e.source}」`).join("、");
         throw new Error(
           `「${args.nodeTitle}」已经有上游连线（${list}），attach_media 只会往上叠加素材、不会替换。` +
-          `想换参考图请用 disconnect_nodes 断掉不要的那条，再把新图用 add_image_node 建成节点后 connect_nodes 连过来`
+          `想换参考素材请用 disconnect_nodes 断掉不要的那条，再把新素材用 place_asset 建成节点后 connect_nodes 连过来`
         );
       }
-      const file = await fetchAssetFile(args.filename);
-      if (!file) throw new Error(`素材库里找不到「${args.filename}」`);
-      const ok = graph.appendMedia(node.id, [file]);
+      // 同 place_asset：只写引用，不下载不上传
+      const assetRef = await findAssetRef(args.filename);
+      if (!assetRef) throw new Error(`素材库里找不到「${args.filename}」`);
+      const items = graph.itemsFromRefs?.([assetRef]) || [];
+      const ok = items.length ? graph.appendItems?.(node.id, items) : false;
       if (!ok) throw new Error(`挂载素材到「${args.nodeTitle}」失败`);
       return { ok: true, message: `已把「${args.filename}」挂到「${args.nodeTitle}」` };
     }

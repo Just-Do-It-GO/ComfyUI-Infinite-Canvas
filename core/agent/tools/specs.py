@@ -132,7 +132,7 @@ TOOL_SPECS = [
             "name": "add_node",
             "description": (
                 "在画布上新建一个**工作流节点**（会自动绑定一个工作流，用来跑图/跑视频）。"
-                "⚠️ 不要用它来「把一张图放到画布上」——那个用 add_image_node，"
+                "⚠️ 不要用它来「把一张图放到画布上」——那个用 place_asset，"
                 "每张图有且只有这一种正确的创建方式。"
                 "用户点名的节点如果画布上已经有了，不要用这个工具重复创建，直接用那个节点；"
                 "同名节点已存在时会复用已有节点，不会建出第二个。"
@@ -404,7 +404,7 @@ TOOL_SPECS = [
                                 "title": {"type": "string", "description": "node 操作：节点显示名"},
                                 "ref": {
                                     "type": "string",
-                                    "description": "node 操作：可选，表示这是个图片节点并挂这张素材文件名",
+                                    "description": "node 操作：可选，表示这是个素材节点（图片 / 视频 / 音频）并挂这份素材文件名",
                                 },
                                 "from": {"type": "string", "description": "edge / remove_edge：上游节点名或 id"},
                                 "to": {"type": "string", "description": "edge / remove_edge：下游节点名或 id"},
@@ -470,13 +470,15 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
-            "name": "add_image_node",
+            "name": "place_asset",
             "description": (
-                "把一张已有素材（或刚生成的产物）作为图片节点放到画布上——画布上会真的多出一个"
-                "装着这张图的节点，之后可以用 connect_nodes 连给下游工作流节点。"
-                "用户说「把这张图放到画布上 / 摆到画布 / 先在画布上放张图再连」时用它。"
+                "把一份已有素材（或刚生成的产物）摆到画布上——画布上会真的多出一个"
+                "装着它的节点，之后可以用 connect_nodes 连给下游工作流节点。\n"
+                "**图片 / 视频 / 音频 / 文本都行**：用户说「把这张图 / 这首歌 / 这段视频放到画布上」"
+                "「摆到画布」时都用它。文本（.txt/.md/.csv/.log）会建成**文本节点**，"
+                "正文就是文件内容，不绑工作流。\n"
                 "注意区别：attach_media 是把文件塞进某个已有节点当输入素材，画布上不新增节点；"
-                "add_image_node 才是在画布上新建一个可见的图片节点。"
+                "place_asset 才是在画布上新建一个可见的素材节点。"
             ),
             "parameters": {
                 "type": "object",
@@ -718,7 +720,7 @@ WRITE_TOOLS = {
     "disconnect_nodes",
     "delete_node",
     "attach_media",
-    "add_image_node",
+    "place_asset",
     "remember_instruction",
     "canvas_ops",
 }
@@ -732,7 +734,7 @@ AUTO_TOOLS = {
     "connect_nodes",
     "disconnect_nodes",
     "attach_media",
-    "add_image_node",
+    "place_asset",
     # 建结构 = 把上面这些手动操作打包成一次调用，同样进撤销栈，一起放开
     "canvas_ops",
     # 跑工作流也不损失数据，只是耗时，一起放开

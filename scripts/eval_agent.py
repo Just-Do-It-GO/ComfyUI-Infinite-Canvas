@@ -174,14 +174,14 @@ CASES = [
         # 用例要说清楚是哪张，才能验到「建图片节点 + 连线 + 跑」这条链路
         "say": "把 ComfyUI_Qwen2.1_00012_.png 放到画布上，然后连一个新节点用 Qwen_2.1 的工作流跑，提示词换成白天",
         # 画布上故意只放不相关的节点：这样「把这张图放到画布上」就没有现成的图片节点可用，
-        # 必须真的 add_image_node 建一个（之前放「狐女原图」时，模型正确地判断
+        # 必须真的 place_asset 建一个（之前放「狐女原图」时，模型正确地判断
         # 「图已经在画布上了，不用重复建」——那是合理行为，不是错）
         "nodes": [
             {"id": "n1", "title": "旧四视图", "type": "workflow", "workflow": "Qwen_2.1", "mediaCount": 2},
         ],
         "edges": [],
         # 多轮：看最终状态——画布上必须真的多出一个图片节点，并连到新节点上。
-        # 单轮只能看到「第一步是不是 add_image_node」，而先 inspect 确认是合理的
+        # 单轮只能看到「第一步是不是 place_asset」，而先 inspect 确认是合理的
         "multiturn": True,
         "expect_state": {
             # 图片节点要连到一个工作流节点上（模型起名每次不同，只断言「连出去了」
@@ -232,7 +232,7 @@ CASES = [
             ],
             "ran_any": True,
         },
-        # 只禁 generate（产物不进画布、后面没法串）；add_image_node 是把参考图
+        # 只禁 generate（产物不进画布、后面没法串）；place_asset 是把参考图
         # 放上画布，正是这类任务该做的，不能禁
         "forbid": ["generate", "delete_node"],
     },
