@@ -267,6 +267,81 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
+            "name": "ask_user",
+            "description": (
+                "向用户提问，等他选了再往下走。用户点一下就行，不用打字。\n"
+                "**什么时候该问**——满足任一条：\n"
+                "  · 有几个都说得通的选择，选错要重跑几十秒以上（用哪个工作流 / 哪个角色 / 哪种风格）\n"
+                "  · 用户的话里确实缺了关键信息，而你猜错了整条链就白搭\n"
+                "  · 要动的东西可能造成不可逆损失，先确认一下\n"
+                "**什么时候别问**——这条更重要，滥用会打断用户：\n"
+                "  · 用户已经说清楚了（说了工作流名、说了角色、说了时长）\n"
+                "  · 有显而易见的默认（工作流列表里只有一个能干这事）\n"
+                "  · 只是执行细节：分几段、怎么连线、先跑哪个、参数怎么填——这些你自己定，别反问\n"
+                "**问就一次问完**：能合并的问题合成一次调用，别一个节点弹一次。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": (
+                            "面板顶部的小标题，几个字说清这次在确认什么事，例如「选工作流」「角色风格」「删除确认」。"
+                            "不填就用「请确认」"
+                        ),
+                    },
+                    "question": {
+                        "type": "string",
+                        "description": "问题本身，一句话说清在问什么。别把选项重复写进问题里",
+                    },
+                    "options": {
+                        "type": "array",
+                        "description": (
+                            "可选项。用户能直接从这些里挑，所以文案要能独立看懂。"
+                            "单选时至少 2 个；多选时至少 2 个"
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {
+                                    "type": "string",
+                                    "description": "选项标题，短（几个字到十几个字），例如「Qwen_2.1」",
+                                },
+                                "value": {
+                                    "type": "string",
+                                    "description": "选中后真正用的值。不填就用 label",
+                                },
+                                "description": {
+                                    "type": "string",
+                                    "description": "一句话说明这个选项意味着什么，帮用户判断",
+                                },
+                                "recommended": {
+                                    "type": "boolean",
+                                    "description": "你推荐这个时传 true，会标上「推荐」。只有一个能标",
+                                },
+                            },
+                            "required": ["label"],
+                        },
+                    },
+                    "multiple": {
+                        "type": "boolean",
+                        "description": "是否允许多选。默认 false（单选）",
+                    },
+                    "allow_custom": {
+                        "type": "boolean",
+                        "description": (
+                            "是否允许用户自己输入选项之外的内容。默认 true——"
+                            "除非选项是穷举的（比如「要删除吗：是 / 否」），否则别关"
+                        ),
+                    },
+                },
+                "required": ["question", "options"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "connect_nodes",
             "description": (
                 "把上游节点连到下游节点，上游产物（图片/视频）自动流入下游作为输入素材。"
@@ -458,12 +533,35 @@ TOOL_SPECS = [
             "name": "delete_node",
             "description": (
                 "删除画布上的节点（运行中的会先中止），它的所有连线一并删除。"
-                "只想断掉某一条连线时用 disconnect_nodes，不要为了断线删节点。"
+                "只想断掉某一条连线时用 disconnect_nodes，不要为了断线删节点。\n"
+                "**删多个一次说完**：用 nodeTitles 传数组，别一个节点调一次——"
+                "每个调用都要用户点一次确认，删十个就点十次。"
+                "**删全部**用 all: true（可配 workflow 只删某个工作流的）。"
+                "节点经常重名（画布上几十个都叫「节点1」），按名字删不干净，这种时候必须用 all。"
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"nodeTitle": {"type": "string"}},
-                "required": ["nodeTitle"],
+                "properties": {
+                    "nodeTitle": {"type": "string", "description": "要删的节点名（删一个时用）"},
+                    "nodeTitles": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "要删的多个节点名。删多个时用这个，一次确认全部",
+                    },
+                    "all": {
+                        "type": "boolean",
+                        "description": (
+                            "删画布上的**全部**节点。用户说「都删了 / 清空画布 / 全部删除」时用它，"
+                            "不要一个一个报名字——画布上可能上百个节点，而且经常重名，"
+                            "按名字根本删不干净"
+                        ),
+                    },
+                    "workflow": {
+                        "type": "string",
+                        "description": "只删绑了这个工作流的节点（配合 all 用，比如「把 Krea2 的都删了」）",
+                    },
+                },
+                "required": [],
             },
         },
     },
@@ -615,6 +713,7 @@ WRITE_TOOLS = {
     "set_param",
     "run_node",
     "stop_node",
+    "ask_user",
     "connect_nodes",
     "disconnect_nodes",
     "delete_node",

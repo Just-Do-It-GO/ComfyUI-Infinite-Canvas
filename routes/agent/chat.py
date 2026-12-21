@@ -1391,7 +1391,11 @@ async def agent_chat(request):
                             pending_key = f"{canvas_id}::{command_id}"
                             # 先把等待注册好再推给前端：前端执行很快，若先推后注册，
                             # 回传的结果会因为找不到 future 被丢掉
-                            _wait_tool_result(pending_key)
+                            # 提问等的是人读题、思考、可能还要回画布确认，比点一下确认慢得多
+                            _wait_tool_result(
+                                pending_key,
+                                timeout=300 if name == "ask_user" else 120,
+                            )
                             mine.add(pending_key)
                             if name == "remember_instruction":
                                 instruction_asked = True
@@ -1414,7 +1418,9 @@ async def agent_chat(request):
                                     }
                                 )
                             )
-                            result = await _await_tool_result(pending_key)
+                            result = await _await_tool_result(
+                                pending_key, timeout=300 if name == "ask_user" else 120
+                            )
                             # 执行成功就记下签名，供后面的重复调用直接复用
                             info_done = result if isinstance(result, dict) else {}
                             if sig and not (info_done.get("error") or info_done.get("dismissed")):

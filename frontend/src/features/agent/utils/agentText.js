@@ -123,6 +123,7 @@ export function hasBubble(msg) {
     (msg.images && msg.images.length) ||
     (msg.files && msg.files.length) ||
     (msg.process && msg.process.length) ||
-    (msg.pendingOps && msg.pendingOps.length)
+    // 正在等用户回答的提问：那条消息必须渲染出来，否则面板没地方挂
+    msg.askOp
   );
 }

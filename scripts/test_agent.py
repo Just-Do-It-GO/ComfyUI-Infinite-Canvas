@@ -583,6 +583,115 @@ class AgentToolTests(unittest.TestCase):
             "重复提交检查必须排在提交之前",
         )
 
+    def test_ask_user_has_title(self):
+        """ask_user 要能带一个小标题。
+
+        连续的提问弹出来时，光有问题正文分不清在答哪一步
+        （「用哪个工作流？」是给四视图还是给视频？）。标题几个字说清场景。
+        内置的两类弹窗（删除确认 / 长期规则）也要带。
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "ask_user")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertIn("title", props)
+        # question 还是必填，title 可选
+        self.assertIn("question", spec["function"]["parameters"]["required"])
+
+        sheet = open(os.path.join(ROOT, "frontend/src/features/agent/message/AskUserSheet.vue"), encoding="utf-8").read()
+        self.assertIn("ap-sheet-kicker", sheet)
+        # 以前模板里取的是 op.question（重构成 op.ask 之后取不到），别再退回去
+        self.assertIn("const question = computed", sheet)
+
+        panel = open(os.path.join(ROOT, "frontend/src/features/agent/AgentPanel.vue"), encoding="utf-8").read()
+        self.assertIn('title: "删除确认"', panel)
+        self.assertIn('title: "长期规则"', panel)
+
+    def test_delete_handles_duplicate_and_all(self):
+        """重名节点要能一次删干净，删全部要有专门入口。
+
+        真实翻车（2026-12-21）：画布上 55 个节点重名成 5 个名字，
+        agent 说「按名字只能各删一个」，跑了 11 轮才删完，每轮弹一次确认。
+
+        根因是 exactNode 里先试 graph.findNodeByTitle——它重名时返回第一个，
+        于是后面「同名多个」的判断根本执行不到，重名保护形同虚设。
+        现在改成返回所有同名节点，并且新增 all / workflow 参数。
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "delete_node")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertIn("all", props, "删全部要 dedicated 参数，不能靠列名字")
+        self.assertIn("workflow", props)
+        self.assertIn("重名", spec["function"]["description"])
+
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        # exactNode 返回数组，不再只返回第一个
+        self.assertIn("return { nodes: hits, reason: \"\" }", src)
+        self.assertNotIn("if (hit) return { node: hit }", src, "重名保护不能再被 findNodeByTitle 绕过")
+        # 同名节点全部收进删除清单
+        self.assertIn("for (const node of hit.nodes)", src)
+        # 弹窗要说明重名情况
+        self.assertIn("duplicated", src)
+
+        sheet = open(os.path.join(ROOT, "frontend/src/features/agent/message/AskUserSheet.vue"), encoding="utf-8").read()
+        self.assertIn("含重名", sheet, "要告诉用户「这个名字有 N 个，会一起删」")
+
+    def test_delete_node_supports_batch(self):
+        """delete_node 要能一次删多个，弹一次确认。
+
+        以前只有 nodeTitle 单个参数：用户说「把画布上的节点都删了」，
+        模型只能一个节点调一次，每个调用弹一次确认——删十个点十次。
+        走过场式的重复确认比没有确认更危险。
+
+        节点多时也不能把名字全铺出来（画布可能上百个节点，没人读得完），
+        所以面板给统计（总数 / 有几个有产物 / 有几个有连线），完整的折叠起来。
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "delete_node")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertIn("nodeTitle", props)
+        self.assertIn("nodeTitles", props, "要支持一次传多个节点名")
+        self.assertEqual(props["nodeTitles"]["type"], "array")
+
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("function collectDeleteTargets", src)
+        # 统计产物和连线数：删了会损失什么，才是用户真正要看的
+        self.assertIn("const media = found.filter", src)
+        self.assertIn("const links = found.filter", src)
+
+        sheet = open(os.path.join(ROOT, "frontend/src/features/agent/message/AskUserSheet.vue"), encoding="utf-8").read()
+        # 少量直接列，多了折叠
+        self.assertIn("names.length <= 10", sheet)
+        self.assertIn("展开看全部", sheet)
+        # 文案要准：删节点可 Ctrl+Z 撤销、产物留在素材库，不能说成「找不回来」
+        self.assertIn("个有产物", sheet)
+        self.assertNotIn("删了找不回来", sheet)
+
+    def test_ask_user_tool_and_timeout(self):
+        """ask_user：让模型拿不准时问，而不是猜。
+
+        以前 prompt 里写了一堆「拿不准就问用户」，但模型只能用文字问——
+        两轮对话还可能问不清楚。ask_user 换成点选面板，一轮解决。
+
+        它必须是写类工具（等前端回答案），绝不能自动执行；
+        超时也要比普通确认卡长得多（用户要读题、可能还要回画布看一眼）。
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "ask_user")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertIn("question", props)
+        self.assertIn("options", props)
+        self.assertIn("multiple", props)
+        self.assertIn("allow_custom", props)
+
+        self.assertIn("ask_user", specs_mod.WRITE_TOOLS)
+        self.assertNotIn("ask_user", specs_mod.AUTO_TOOLS, "提问必须等用户回答，不能自动执行")
+
+        # 后端超时：ask_user 用 300，普通写工具还是 120
+        chat = open(os.path.join(ROOT, "routes/agent/chat.py"), encoding="utf-8").read()
+        self.assertIn('300 if name == "ask_user" else 120', chat)
+        self.assertEqual(chat.count('300 if name == "ask_user" else 120'), 2,
+                         "注册等待和真正 await 两处都要用同一个超时")
+
+        # prompt 里要有「该问 / 别问」的判据，否则模型会滥用
+        self.assertIn("拿不定主意就问", prompts.CANVAS_PROMPT)
+        self.assertIn("滥用会打断用户", prompts.CANVAS_PROMPT)
+
     def test_stop_node_exists_and_stops_downstream(self):
         """stop_node 必须存在，且默认连正在等它的下游一起停。
 

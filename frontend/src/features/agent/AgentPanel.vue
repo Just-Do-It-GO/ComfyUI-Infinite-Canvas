@@ -138,6 +138,17 @@
       @send="send"
       @stop="stopStream"
     />
+
+    <!-- 提问面板：从面板底部升起，盖住输入区。
+         盖住输入框是有意的——正在等用户回答时，输入框本来也用不上，
+         而它占的那块高度正好让选项排得开。不盖整个页面：
+         用户经常要一边看画布一边决定用哪个工作流 / 哪个角色 -->
+    <AskUserSheet
+      v-if="askReply"
+      :op="askReply.askOp"
+      @answer="(ans) => onAskAnswer(askReply, ans)"
+      @skip="(ans) => onAskAnswer(askReply, ans)"
+    />
   </section>
 
   <PreviewOverlay />
@@ -177,6 +188,7 @@ import { openDialog } from "../../shared/dialogState.js";
 import { hasOverlay } from "../../shared/overlayLayers.js";
 import { parseOps } from "./utils/legacyOps.js";
 // 工具执行（改画布 + 回传结果）和产物预览：子组件和这里共用同一套
+import AskUserSheet from "./message/AskUserSheet.vue";
 import { useAgentTools } from "./useAgentTools.js";
 import { chatStream, stopAgent } from "./api.js";
 // 断线后补产物：拿生成任务 id 回 ComfyUI 查结果
@@ -200,7 +212,7 @@ import "./styles/files.css";
 
 const graph = inject("canvasGraph");
 // 自动执行的写类工具（后端标了 auto）在流式过程中直接跑，这里拿一份即可
-const { runToolOp, resolveNodeTitle } = useAgentTools();
+const { answerAsk, answerConfirm, finishToolResult, runToolOp, resolveNodeTitle } = useAgentTools();
 
 const emit = defineEmits(["close"]);
 
@@ -419,7 +431,6 @@ async function send(retry = false) {
     // 流式期间实时追加 / 原地更新，回复结束后整块收成一行摘要
     process: [],
     // 待确认的写类工具：[{commandId, name, args, state, result}]
-    pendingOps: [],
     // 正在跑的工作流（generate 工具）：{name, args}
     generating: null,
     // 点了「中断」正在等后端响应：按钮变「中断中…」，防重复点
@@ -693,7 +704,6 @@ function retryWithImages() {
 }
 
 function handleToolCall(reply, tc) {
-  reply.pendingOps = reply.pendingOps || [];
   // auto 是后端标出来的低风险操作（建节点 / 连线 / 填提示词参数 / 挂素材）：
   // 等价于一次手动点击，而且都进了撤销栈，直接执行不再等用户点确认
   const op = {
@@ -704,21 +714,179 @@ function handleToolCall(reply, tc) {
     result: null,
     auto: !!tc.auto,
   };
-  // 删除是不可撤销的高风险操作：确认卡上写出实际命中的节点名。
-  // 模型给的名字可能只是前缀 / 带了说明，用户需要看到「真正要删的是哪一个」
+  // 删除是不可撤销的：包成一次提问，用户点「删除」才真删。
+  // 用提问面板而不是确认卡，是因为它能顺手把「真正会删哪个节点」写进选项里
+  //（模型给的名字可能只是前缀 / 带了说明）
   if (tc.name === "delete_node") {
-    op.targetTitle = resolveNodeTitle(tc.args?.nodeTitle) || "";
-  }
-  // 自动执行的操作不进 pendingOps —— 它在上方的过程流（trace）里已经有记录了，
-  // 再塞一张确认卡就是同一件事显示两遍：卡片还会插在正文中间把文字顶开，
-  // 而且 pendingOps 只活在内存里，刷新就丢。
-  // 现在 pendingOps 只装「真正需要用户点一下」的操作：删节点、记长期指令。
-  if (op.auto) {
-    runToolOp(op).then(() => followStream());
+    // 删节点不再在 handleToolCall 里拼弹窗：真正的解析和统计在
+    // delete_node 的执行分支里（collectDeleteTargets），这里只负责
+    // 先跑一遍拿到 pendingDelete，再转成提问面板
+    runToolOp(op).then((result) => {
+      const pend = result && result.pendingDelete;
+      if (!pend) {
+        // 解析失败（找不到 / 同名多个）：runToolOp 已经回传了错误，不用再弹
+        followStream();
+        return;
+      }
+      const many = pend.titles.length > 1;
+      reply.askOp = {
+        ...op,
+        state: "waiting",
+        askKind: "delete",
+        deleteIds: pend.ids,
+        deleteTarget: pend.titles.join("、"),
+        ask: {
+          title: "删除确认",
+          question: many
+            ? `删除这 ${pend.titles.length} 个节点吗？`
+            : `删除节点「${pend.titles[0]}」吗？`,
+          titles: pend.titles,
+          media: pend.media,
+          links: pend.links,
+          duplicated: pend.duplicated || [],
+          // 不提供「取消」选项：底部的「跳过」已经是取消。
+          // 两个都不做的按钮并排出现，用户会犹豫到底有什么区别
+          options: [
+            { label: "删除", value: "yes", description: "可以 Ctrl+Z 撤销，产物仍在素材库里" },
+          ],
+          multiple: false,
+          allow_custom: false,
+        },
+      };
+      followStream();
+    });
     return;
   }
-  reply.pendingOps.push(op);
-  followStream();
+  // 长期指令：包成一次提问。以前是确认卡，但「记 / 不记」本质就是个选择题，
+  // 放提问面板上和其他选择统一
+  if (tc.name === "remember_instruction") {
+    const rule = String(tc.args?.instruction || "").trim();
+    reply.askOp = {
+      ...op,
+      state: "waiting",
+      askKind: "remember",
+      ask: {
+        title: "长期规则",
+        question: "要记住这条长期规则吗？（之后每次对话都会生效）",
+        options: [
+          { label: rule || "（这条规则是空的）", value: "yes", description: "点「记住」之后每次对话都遵守" },
+          { label: "不用", value: "no", description: "这次不用，之后不再追问" },
+        ],
+        multiple: false,
+        allow_custom: false,
+      },
+    };
+    followStream();
+    return;
+  }
+  // 提问：不走执行链，直接从底部升起一张问题面板。
+  // 单独一条路的原因是它不改画布——答案本身就是工具结果
+  if (tc.name === "ask_user") {
+    // ask_user 的 args 本身就是弹窗数据，直接搬进 ask
+    reply.askOp = { ...op, ask: op.args, state: "waiting" };
+    followStream();
+    return;
+  }
+  // 自动执行的操作直接跑，不进任何卡片 —— 上方的过程流（trace）里已经有记录，
+  // 再挂一张卡就是同一件事显示两遍，而且卡片会插在正文中间把文字顶开
+  if (op.auto) {
+    runToolOp(op).then((result) => {
+      // canvas_ops 想删「调用之前就存在」的节点：它有权限建和改，但删用户的东西要点头。
+      // runToolOp 这时没有回传结果（挂起等确认），这里补一张删除面板
+      const pend = result && Array.isArray(result.pendingDeletes) ? result.pendingDeletes : [];
+      if (pend.length) {
+        reply.askOp = {
+          ...op,
+          state: "waiting",
+          askKind: "delete",
+          deleteTarget: pend.map((p) => p.title).join("、"),
+          pendingIds: pend.map((p) => p.id),
+          ask: {
+            title: "删除确认",
+            question: `删除这 ${pend.length} 个节点吗？——它们在你这次操作之前就存在`,
+            titles: pend.map((p) => p.title),
+            media: pend.filter((p) => (graph.findNode?.(p.id)?.data?.media || []).length > 0).length,
+            links: pend.filter((p) =>
+              (graph.edges?.value || []).some((e) => e.source === p.id || e.target === p.id)
+            ).length,
+            options: [
+              { label: "删除", value: "yes", description: "可以 Ctrl+Z 撤销，产物仍在素材库里" },
+            ],
+            multiple: false,
+            allow_custom: false,
+          },
+        };
+      }
+      followStream();
+    });
+    return;
+  }
+  // 剩下的（删节点 / 记长期规则）都在上面转成了提问，走到这里说明是未知的
+  // 非自动工具：直接执行，别让用户卡在一个没按钮的卡片上
+  runToolOp(op).then(() => followStream());
+}
+
+// 用户在提问面板上做了选择：把答案回传后端，唤醒挂起的工具循环。
+// 面板随后收起——它只在等答案的时候存在
+// 正在等答案的那条消息（正常情况下同时只有一个）。
+// 从后往前找：新的一轮进来后，旧的那条已经答过了
+const askReply = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i -= 1) {
+    const m = messages.value[i];
+    if (m && m.askOp) return m;
+  }
+  return null;
+});
+
+function onAskAnswer(reply, answer) {
+  const op = reply.askOp;
+  reply.askOp = null;
+  if (!op) return;
+  // 删除的确认：点了「删除」才真的走执行链；点「取消」按跳过处理
+  if (op.askKind === "delete") {
+    const yes = !answer?.skipped && (answer?.picked || []).includes("yes");
+    // 批量删除（delete_node 的 nodeTitles / canvas_ops 的 remove_node）：
+    // op.args 里可能是 canvas_ops 的 ops，再跑一遍会重建节点，所以只删点过头的那些
+    const ids = op.deleteIds || op.pendingIds;
+    if (Array.isArray(ids)) {
+      if (yes) {
+        for (const id of ids) graph.deleteNode?.(id);
+      }
+      const names = op.deleteTarget || "";
+      const count = ids.length;
+      finishToolResult(op, {
+        ok: true,
+        message: yes
+          ? `已删除 ${count} 个节点：${names}`
+          : `用户选择保留 ${count} 个节点：${names}，没有删除`,
+      }).then(() => followStream());
+      return;
+    }
+    if (!yes) {
+      // 复用 markToolResult 那条路：告诉后端用户不删，让循环继续
+      answerAsk(op, { picked: [], custom: "用户选择不删除", skipped: false })
+        .then(() => followStream());
+      return;
+    }
+    // 只调 answerConfirm：它内部跑工具、并把**执行结果**回传。
+    // 之前这里又叠了一次 answerAsk，等于回传两遍，模型收到「用户选了 yes」
+    // 覆盖掉「已删除」，于是又删一遍（同一节点弹两次确认就是这个）
+    answerConfirm(op).then(() => followStream());
+    return;
+  }
+  // 长期指令：点「记住」才真的写进去；点「不用」按忽略处理，
+  // 后端会记住「用户拒绝过」，之后不再追问同一件事
+  if (op.askKind === "remember") {
+    const yes = !answer?.skipped && (answer?.picked || []).includes("yes");
+    if (!yes) {
+      answerAsk(op, { picked: [], custom: "用户选择不记住", skipped: false })
+        .then(() => followStream());
+      return;
+    }
+    answerConfirm(op).then(() => followStream());
+    return;
+  }
+  answerAsk(op, answer).then(() => followStream());
 }
 
 // ---------------------------------------------------------------- 生成产物
@@ -1390,6 +1558,9 @@ function onEsc(event) {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  /* 提问面板要相对消息区定位（它是某条消息里挂出来的），
+     没有这个定位祖先的话 absolute 会跑到整个面板上去 */
+  position: relative;
   /* 底部比上面多留一截：技能条是绝对定位浮在输入框上沿的、不占文档流，
      滚到底时最后一行文字得停在它上面，否则会被压住。
      48px ≈ 一行技能条（32px）探进消息区的高度（22px）+ 一圈呼吸 */

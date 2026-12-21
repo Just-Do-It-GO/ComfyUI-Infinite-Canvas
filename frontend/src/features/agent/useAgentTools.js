@@ -28,28 +28,76 @@ function normTitle(value) {
 }
 
 // 删除专用：只接受归一化后完全相等，不做前缀 / 包含匹配。
-// 删节点不可撤销，名字差一个字就可能删错另一个节点；同名多个也直接拒绝。
+// 删节点不可撤销，名字差一个字就可能删错另一个节点。
+//
+// 返回 **所有** 同名节点，不只第一个：
+//   以前这里先试 graph.findNodeByTitle，它重名时返回第一个，
+//   于是下面的「同名多个」判断根本执行不到——重名保护形同虚设，
+//   而且按名字删永远只能删掉每个名字下的一个（画布上 55 个节点重名成 5 个名字，
+//   一轮最多删 5 个，模型得跑十一轮，2026-12-21 真实反馈）。
 function exactNode(title) {
   const wanted = String(title || "").trim();
-  if (!wanted) return { node: null, reason: "节点名为空" };
+  if (!wanted) return { nodes: [], reason: "节点名为空" };
+  const key = normTitle(wanted);
+  if (!key) return { nodes: [], reason: "节点名为空" };
+
+  // 先看归一化后的精确匹配。store 里刚建好、还没同步到 v-model 的节点
+  // 只有 findNodeByTitle 找得到，所以它作为补充并进结果里
+  const list = graph?.nodes?.value || [];
+  const hits = list.filter((n) => normTitle(n.data?.title) === key);
   if (typeof graph?.findNodeByTitle === "function") {
     const hit = graph.findNodeByTitle(wanted);
-    if (hit) return { node: hit };
+    if (hit && !hits.some((n) => n.id === hit.id)) hits.push(hit);
   }
-  const list = graph?.nodes?.value || [];
-  const key = normTitle(wanted);
-  if (!key) return { node: null, reason: "节点名为空" };
-  const exact = list.filter((n) => normTitle(n.data?.title) === key);
-  if (exact.length === 1) return { node: exact[0] };
-  if (exact.length > 1) {
-    return { node: null, reason: `画布上有 ${exact.length} 个同名节点「${wanted}」，请先改名再删` };
-  }
-  return { node: null, reason: "" };
+  if (!hits.length) return { nodes: [], reason: "" };
+  return { nodes: hits, reason: "" };
 }
 
 // 确认卡上显示「实际要删的是哪一个」：模型给的名字可能只是前缀或带了说明
 function resolveNodeTitle(title) {
-  return exactNode(title).node?.data?.title || "";
+  return exactNode(title).nodes?.[0]?.data?.title || "";
+}
+
+// 批量删除的准备：把模型给的节点名解析成真实节点，并统计「删了会损失什么」。
+// 为什么不逐个弹窗：删十个节点弹十次确认，用户只会一路点下去——
+// 走过场式的确认比没有确认更危险，它给了「我问过了」的假安全感。
+// 这里攒成一个集合，由上层一次性问。
+function collectDeleteTargets(titles) {
+  const found = [];
+  const missing = [];
+  const seen = new Set();
+  for (const raw of titles || []) {
+    const hit = exactNode(raw);
+    if (!hit.nodes?.length) {
+      // 找不到：如实报出来，不要静默跳过（用户可能以为删了）
+      missing.push({ title: String(raw || ""), reason: hit.reason || "画布上没有这个节点" });
+      continue;
+    }
+    // 同名多个时全部收进来：按名字删不到具体哪一个，而用户要的通常是
+    // 「这些同名的都清掉」。弹窗里会写清楚「某个名字有 N 个」，
+    // 不会让人以为只删一个
+    for (const node of hit.nodes) {
+      if (seen.has(node.id)) continue;
+      seen.add(node.id);
+      found.push(node);
+    }
+  }
+  // 统计：有产物的删了就找不回来，有连线的说明结构复杂——这两条是真正要在
+  // 确认面板上说清的。节点上百个时逐个列名字没人读得完，量级才是有效信息
+  const media = found.filter((n) => (n.data?.media || []).length > 0).length;
+  const links = found.filter((n) =>
+    (graph?.edges?.value || []).some((e) => e.source === n.id || e.target === n.id)
+  ).length;
+  // 重名情况要说出来：用户以为「删『节点1』」是删一个，实际会删掉 11 个
+  const byName = new Map();
+  for (const n of found) {
+    const t = n.data?.title || n.id;
+    byName.set(t, (byName.get(t) || 0) + 1);
+  }
+  const duplicated = [...byName.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([title, count]) => ({ title, count }));
+  return { nodes: found, missing, media, links, duplicated };
 }
 
 function findNodeByTitle(title) {
@@ -846,6 +894,11 @@ async function executeTool(name, args) {
       graph.captureUndo?.();
       const made = [];
       const allEdges = [];
+      // 本次调用新建的节点 id：删自己刚建的不打扰用户（拆烂摊子是常态），
+      // 删调用之前就存在的节点要确认——那可能是用户建的
+      const createdHere = new Set();
+      // 要删的「用户已有节点」：不在执行循环里删，攒起来统一确认
+      const userNodesToDelete = [];
 
       for (const op of orderedOps) {
         const i = Number.isInteger(op.__index) ? op.__index : 0;
@@ -872,6 +925,7 @@ async function executeTool(name, args) {
             else problems.push(`第 ${i + 1} 个操作：素材库里找不到「${ref}」，节点建了但没挂上图`);
           }
           made.push({ title, nodeId });
+          createdHere.add(nodeId);
         } else if (kind === "edge") {
           const from = findNodeByTitle(resolveName(op.from));
           const to = findNodeByTitle(resolveName(op.to));
@@ -907,7 +961,18 @@ async function executeTool(name, args) {
           }
         } else if (kind === "remove_node") {
           const node = findNodeByTitle(resolveName(op.node));
-          if (node) graph.deleteNode?.(node.id);
+          if (!node) {
+            problems.push(`第 ${i + 1} 个操作：找不到节点，没删除`);
+            continue;
+          }
+          // 自己这次刚建的：直接删。搭错了要拆掉重建是常态，
+          // 每删一个都让用户点一次会把这条路彻底堵死
+          if (createdHere.has(node.id)) {
+            graph.deleteNode?.(node.id);
+            continue;
+          }
+          // 调用之前就存在的节点：可能是用户建的，等所有操作跑完再统一问
+          userNodesToDelete.push({ op, node, index: i });
         } else if (kind === "param" || kind === "prompt") {
           const node = findNodeByTitle(resolveName(op.node));
           if (!node) { problems.push(`第 ${i + 1} 个操作：找不到节点，参数没设上`); continue; }
@@ -1099,9 +1164,11 @@ async function executeTool(name, args) {
       // 以前把这些全塞进 message，一个 9 节点的结构能刷出十几行，
       // 对话里全是被撑开的卡片
       const edgeCount = allEdges.length;
+      const pendingNames = userNodesToDelete.map(({ node }) => node.data?.title || node.id);
       const summary =
         `已建 ${made.length} 个节点` + (edgeCount ? `、${edgeCount} 条连线` : "") + "。"
-        + (autoSwitched.length ? "续写开关已自动打开。" : "");
+        + (autoSwitched.length ? "续写开关已自动打开。" : "")
+        + (pendingNames.length ? `有 ${pendingNames.length} 个节点待确认删除。` : "");
 
       const detail =
         `已执行 ${okCount}/${ops.length} 个操作，新建 ${made.length} 个节点：\n` +
@@ -1130,6 +1197,16 @@ async function executeTool(name, args) {
         // 有问题时摘要也要提一句，否则用户看到「已建 9 个节点」以为一切正常
         ...(problems.length || verifyGaps.length
           ? { warning: `有 ${problems.length + verifyGaps.length} 处没做成，详见 detail` }
+          : {}),
+        // 这些是「调用之前就存在」的节点，删它们要用户点头。
+        // 上层拿到这个数组后弹一次确认，点「删除」再真正执行
+        ...(userNodesToDelete.length
+          ? {
+              pendingDeletes: userNodesToDelete.map(({ node }) => ({
+                id: node.id,
+                title: node.data?.title || node.id,
+              })),
+            }
           : {}),
       };
     }
@@ -1160,11 +1237,50 @@ async function executeTool(name, args) {
       };
     }
     case "delete_node": {
-      // 只能用精确名字：前缀 / 模糊匹配在这里是删错节点的风险来源
-      const found = exactNode(args.nodeTitle);
-      if (!found.node) throw new Error(found.reason || nodeNotFound(args.nodeTitle).message);
-      graph.deleteNode(found.node.id);
-      return { ok: true, message: `已删除节点「${found.node.data?.title || args.nodeTitle}」` };
+      // 删全部 / 删某个工作流的全部：按名字删不干净（节点经常重名，
+      // 55 个节点可能重名成 5 个名字，一轮最多删 5 个），这条路必须留着
+      let plan;
+      if (args.all) {
+        const want = String(args.workflow || "").trim();
+        const nodes = (graph?.nodes?.value || []).filter((n) => {
+          if (!want) return true;
+          return normTitle(n.data?.workflow) === normTitle(want);
+        });
+        plan = {
+          nodes,
+          missing: [],
+          media: nodes.filter((n) => (n.data?.media || []).length > 0).length,
+          links: nodes.filter((n) =>
+            (graph?.edges?.value || []).some((e) => e.source === n.id || e.target === n.id)
+          ).length,
+        };
+      } else {
+        // 支持一次删多个：每调一次都要用户点确认，删十个点十次没人受得了
+        const titles = Array.isArray(args.nodeTitles) && args.nodeTitles.length
+          ? args.nodeTitles
+          : [args.nodeTitle];
+        // 只能用精确名字：前缀 / 模糊匹配在这里是删错节点的风险来源
+        plan = collectDeleteTargets(titles);
+      }
+      if (plan.missing.length && !plan.nodes.length) {
+        const first = plan.missing[0];
+        throw new Error(first.reason || nodeNotFound(first.title).message);
+      }
+      if (!plan.nodes.length) throw new Error("没有可删除的节点");
+      // 不在这里删：交给上层弹一次确认。删节点的最终执行在
+      // AgentPanel 的确认分支里（只有那里知道用户点没点「删除」）
+      return {
+        ok: true,
+        pendingDelete: {
+          ids: plan.nodes.map((n) => n.id),
+          titles: plan.nodes.map((n) => n.data?.title || n.id),
+          media: plan.media,
+          links: plan.links,
+          duplicated: plan.duplicated || [],
+          missing: plan.missing,
+        },
+        message: "",
+      };
     }
     case "remember_instruction": {
       // 长期规则写进设置的 agent_instructions：后端每轮都会把它拼进 system，
@@ -1343,8 +1459,6 @@ async function runToolOp(op) {
   } catch (err) {
     result = { error: true, message: err.message };
   }
-  op.result = result;
-  op.state = "done";
   // 先把最新画布上报后端再回传结果：否则助手下一步 list_nodes / get_node
   // 读到的还是执行前的旧快照，会出现「刚建好却说画布是空的」
   try {
@@ -1352,7 +1466,24 @@ async function runToolOp(op) {
   } catch {
     /* 上报失败不影响工具结果 */
   }
-  // 把执行结果回传后端，唤醒挂起的工具循环
+  // canvas_ops 里要删「调用之前就存在」的节点：这部分不能自己删，得先问用户。
+  // 这里**不回传**结果——回传了这个 command_id 就完成结算，之后没法再补确认
+  if (
+    (result && Array.isArray(result.pendingDeletes) && result.pendingDeletes.length)
+    || (result && result.pendingDelete)
+  ) {
+    op.result = result;
+    op.state = "waiting";
+    return result;
+  }
+  await finishToolResult(op, result);
+  return result;
+}
+
+// 把执行结果回传后端，唤醒挂起的工具循环
+async function finishToolResult(op, result) {
+  op.result = result;
+  op.state = "done";
   try {
     await reportToolResult({
       canvas: graph.canvasIdOf?.() || "",
@@ -1400,7 +1531,58 @@ async function stopGenerating(msg) {
   }
 }
 
+  // ask_user 的回答：不走 executeTool（它不改画布，也没有对应的画布动作），
+  // 直接把用户的选择当作工具结果回传，唤醒后端挂起的循环。
+  // 跳过时给 skipped: true —— 模型据此知道「用户不想回答」，别再追问同一件事
+  // 删除 / 记忆这类：用户点「确认」之后真正执行工具。
+  // runToolOp 内部已经把**执行结果**回传给后端了（「已删除节点 X」），
+  // 所以这里不能再走 answerAsk——那条路会回传「用户选了 yes」，
+  // 把真实结果覆盖掉，模型以为没执行，inspect 一看节点还在就再删一次
+  //（2026-12-21 真实翻车：同一个节点弹了两次删除确认）。
+  async function answerConfirm(op) {
+    if (!op || op.state === "done") return;
+    await runToolOp(op);
+  }
+
+  async function answerAsk(op, answer) {
+    if (!op || op.state === "done") return;
+    op.state = "done";
+    const payload = answer && answer.skipped
+      ? {
+          ok: true,
+          skipped: true,
+          message:
+            "用户跳过了这个问题，没有给出选择。不要重复问同一件事——"
+            + "按你认为最合理的方式继续，并在回复里说明你替他做了什么决定。",
+        }
+      : {
+          ok: true,
+          choice: String(answer?.custom || "").trim() || undefined,
+          picked: Array.isArray(answer?.picked) && answer.picked.length ? answer.picked : undefined,
+          message: "",
+        };
+    if (!payload.message) {
+      const parts = [];
+      if (payload.picked) parts.push(`选了：${payload.picked.join("、")}`);
+      if (payload.choice) parts.push(`用户自己填的：${payload.choice}`);
+      payload.message = `用户的回答 —— ${parts.join("；") || "（没有选择）"}`;
+    }
+    op.result = payload;
+    try {
+      await reportToolResult({
+        canvas: graph.canvasIdOf?.() || "",
+        command_id: op.commandId,
+        result: payload,
+      });
+    } catch {
+      /* 回传失败后端会超时，不影响前端展示 */
+    }
+  }
+
   return {
+    answerAsk,
+    finishToolResult,
+    answerConfirm,
     addResultToCanvas,
     addTextToCanvas,
     runToolOp,

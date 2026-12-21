@@ -169,12 +169,6 @@
       </template>
     </template>
     <span v-else-if="displayText(msg)" v-text="displayText(msg)" />
-    <!-- 写操作确认卡：需要用户点头的节点操作挂在这里 -->
-    <PendingOps
-      v-if="msg.pendingOps && msg.pendingOps.length"
-      :ops="msg.pendingOps"
-      @scroll="emit('scroll')"
-    />
   </div>
   <!-- 用户消息的操作行：悬停时在气泡下方露出时间和复制按钮。
        绝对定位挂在气泡下沿，不占高度、不会把下一条消息往下挤 -->
@@ -257,7 +251,6 @@ import {
 import "../styles/files.css";
 // 过程流 / 写操作确认卡 / 生成产物各自独立，消息卡片只负责按顺序摆好
 import ProcessFlow from "./ProcessFlow.vue";
-import PendingOps from "./PendingOps.vue";
 import ResultGrid from "./ResultGrid.vue";
 
 const props = defineProps({
