@@ -246,12 +246,12 @@ function describeUpstreams(node, graph) {
     const title = up.data?.title || edge.source;
     const status = graph.runStates?.[edge.source]?.status || "";
     const media = (up.data?.media || []).length;
-    if (status === "running" || status === "queued" || status === "waiting" || status === "scheduling") {
-      parts.push(`「${title}」正在跑（本节点会排队等它）`);
+    if (["running", "queued", "waiting", "scheduling"].includes(status)) {
+      parts.push(`「${title}」在跑，等它`);
     } else if (media) {
-      parts.push(`「${title}」已有 ${media} 张产物`);
+      parts.push(`「${title}」有 ${media} 张产物`);
     } else {
-      parts.push(`「${title}」还没有产物、也没在跑`);
+      parts.push(`「${title}」没跑过（先跑它）`);
     }
   }
   return parts.join("；");
@@ -581,10 +581,8 @@ async function executeTool(name, args) {
       if (["scheduling", "waiting", "queued", "running"].includes(liveState)) {
         const label = { scheduling: "刚排上", waiting: "在等上游出图", queued: "在 ComfyUI 队列里排队", running: "正在跑" }[liveState];
         throw new Error(
-          `「${args.nodeTitle}」现在${label}（${liveState}），再提交会变成两份任务同时跑、`
-          + "产物互相覆盖，用户白等一倍时间。"
-          + "如果上一次的结果不对、要重做：先 stop_node 停掉它（会连正在等它的下游一起停），再 run_node。"
-          + "如果只是想知道进度，用 inspect 看，不要重复提交。"
+          `「${args.nodeTitle}」${label}，不能重复提交（会同时跑两份）。`
+          + "要重做先 stop_node 再 run_node；看进度用 inspect。"
         );
       }
 
@@ -593,11 +591,7 @@ async function executeTool(name, args) {
       if (blocked) throw new Error(blocked);
       // 上游现状要在提交前算：提交后状态就变了
       const upstreamInfo = describeUpstreams(node, graph);
-      const upstreamNote = upstreamInfo
-        ? `。上游现状：${upstreamInfo}。`
-          + "如果有上游「还没有产物、也没在跑」，说明你跳过了它——先跑它，再跑本节点，"
-          + "否则这次会拿空输入跑。"
-        : "";
+      const upstreamNote = upstreamInfo ? `。上游：${upstreamInfo}` : "";
       // 提交失败（上传失败 / ComfyUI 拒单）不会回到工具结果里，只会变成静默的
       // unhandled rejection，界面上就是「说已提交，节点一直不动」。这里兜住并提示
       const submit = (id) => {
@@ -624,8 +618,7 @@ async function executeTool(name, args) {
             ? `已原地重跑「${args.nodeTitle}」（异步立即返回），该节点原有 ${ownCount} 张产物已丢弃、新结果覆盖到此节点。`
               + "⚠️ 如果用户要的是「再做一个新的 / 新建一条链 / 另一个角色」，这次操作是错的："
               + "旧结果已被覆盖。下次这类需求请用 add_node 建新节点并 connect_nodes 连线，不要 rerun 已有节点。"
-            : `已提交运行「${args.nodeTitle}」（异步，立即返回，只提交了这一个节点），结果会填到这个节点`
-              + upstreamNote,
+            : `已提交运行「${args.nodeTitle}」` + upstreamNote,
         };
       }
       const inPlace = !!node.data?.fromPreprocess;
@@ -692,10 +685,9 @@ async function executeTool(name, args) {
       return {
         ok: true,
         message:
-          `已停止 ${stopped.length} 个：${stopped.join("、")}。`
-          + (withDownstream && stopped.length > 1
-            ? "这几个的下游是连同一起停的——只停上游的话，下游等不到结果会拿空输入自己跑起来。"
-            : "")
+          `已停止 ${stopped.length} 个：${stopped.join("、")}`
+          + (withDownstream && stopped.length > 1 ? "（下游连坐）" : "")
+          + "。"
           + (withDownstream ? "" : "按你说的只停了这个节点，下游如果还在等它，可能会拿空输入跑起来。")
           + (skipped.length ? `没有在跑、跳过的：${skipped.join("、")}。` : ""),
       };

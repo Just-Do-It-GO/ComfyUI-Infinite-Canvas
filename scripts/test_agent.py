@@ -549,9 +549,9 @@ class AgentToolTests(unittest.TestCase):
         # 四种活跃状态都要认
         for state in ("scheduling", "waiting", "queued", "running"):
             self.assertIn(f'"{state}"', block, f"没识别 {state} 状态")
-        # 错误信息里必须给出下一步怎么做
-        self.assertIn("先 stop_node", block)
-        self.assertIn("用 inspect 看", block)
+        # 错误信息里必须给出下一步怎么做（文案要短，但指引不能少）
+        self.assertIn("stop_node", block)
+        self.assertIn("inspect", block)
         # 必须在真正提交（const submit = ...）之前拦
         self.assertLess(
             block.index("liveState"),
@@ -599,8 +599,10 @@ class AgentToolTests(unittest.TestCase):
         """
         src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
         self.assertIn("function describeUpstreams(node, graph)", src)
-        self.assertIn("还没有产物、也没在跑", src)
-        self.assertIn("先跑它，再跑本节点", src)
+        # 三种状态各一句短标签
+        self.assertIn("在跑，等它", src)
+        self.assertIn("张产物", src)
+        self.assertIn("没跑过（先跑它）", src)
         # 提交前就要算好，提交后状态已变
         self.assertLess(
             src.index("const upstreamInfo = describeUpstreams"),
