@@ -583,6 +583,88 @@ class AgentToolTests(unittest.TestCase):
             "重复提交检查必须排在提交之前",
         )
 
+    def test_stop_works_before_prompt_exists(self):
+        """中断要在「还没有 prompt_id」时也生效。
+
+        真实翻车（2026-12-21）：用户发消息后十几秒点停止，界面显示「已停止」，
+        但紧接着的下一条消息立刻撞「这张画布上已经有一条对话在运行」，
+        连撞两次才恢复。
+
+        根因有两处：
+        1. stop_agent_task 里 `if not prompt_id: return idle` 在置 cancel **之前**
+           就返回了——模型思考 / 等提问面板回答期间点停止完全不起作用
+        2. 模型输出是流式读的，循环里不检查 cancel，要等这一轮说完才收手
+        """
+        chat = open(os.path.join(ROOT, "routes/agent/chat.py"), encoding="utf-8").read()
+
+        # 1) cancel 必须在 prompt_id 判断之前无条件置
+        stop_at = chat.index("async def stop_agent_task")
+        stop_body = chat[stop_at:stop_at + 2000]
+        set_at = stop_body.index('turn["cancel"].set()')
+        idle_at = stop_body.index("if not prompt_id:")
+        self.assertLess(set_at, idle_at, "cancel 要在「没有 prompt_id」的分支之前置")
+
+        # 2) 读模型的流时要检查 cancel
+        self.assertIn("中断模型输出", chat)
+        # 3) 流中断后不要再执行半截工具调用
+        self.assertIn("跳过工具执行", chat)
+        # 4) 循环间隙也要检查
+        self.assertIn('if turn["cancel"].is_set():', chat)
+
+    def test_tool_wait_can_be_cancelled(self):
+        """用户点「停止」时，正在等工具结果的回合必须立刻放行。
+
+        真实翻车：用户中断对话后再发消息，连着撞两三次
+        「这张画布上已经有一条对话在运行」才恢复。
+        原因：_await_tool_result 只等 future 或超时，用户中断时它不知道——
+        提问面板最长等 300 秒，这段时间回合一直挂在 _RUNNING 里没释放。
+
+        现在让它同时等 cancel：两件事谁先来都行。
+        """
+        import asyncio as _asyncio
+
+        pending = importlib.import_module("infcanvas.routes.agent.pending")
+
+        async def scenario():
+            cancel = _asyncio.Event()
+            cmd = "t-cancel"
+            pending._pending_tools[cmd] = _asyncio.get_running_loop().create_future()
+
+            async def stopper():
+                await _asyncio.sleep(0.05)
+                cancel.set()
+
+            _asyncio.ensure_future(stopper())
+            started = _asyncio.get_running_loop().time()
+            # 超时给 30 秒：cancel 生效的话应该毫秒级返回
+            res = await pending._await_tool_result(cmd, timeout=30, cancel=cancel)
+            return res, _asyncio.get_running_loop().time() - started
+
+        res, elapsed = run(scenario())
+        self.assertTrue(res.get("cancelled"), "中断时应返回 cancelled 标记")
+        self.assertLess(elapsed, 2, f"中断没能立刻放行（耗时 {elapsed:.1f}s）")
+
+        # 正常路径不受影响：结果先回来就是结果
+        async def normal():
+            cancel = _asyncio.Event()
+            cmd = "t-normal"
+            fut = _asyncio.get_running_loop().create_future()
+            pending._pending_tools[cmd] = fut
+
+            async def responder():
+                await _asyncio.sleep(0.02)
+                fut.set_result({"ok": True, "message": "已删除节点"})
+
+            _asyncio.ensure_future(responder())
+            return await pending._await_tool_result(cmd, timeout=10, cancel=cancel)
+
+        self.assertTrue(run(normal()).get("ok"))
+
+        # 主循环也要在 cancel 时收手，否则回合迟迟不结束
+        chat = open(os.path.join(ROOT, "routes/agent/chat.py"), encoding="utf-8").read()
+        self.assertIn('if turn["cancel"].is_set():', chat)
+        self.assertIn("cancel=turn[\"cancel\"],", chat)
+
     def test_ask_user_has_title(self):
         """ask_user 要能带一个小标题。
 

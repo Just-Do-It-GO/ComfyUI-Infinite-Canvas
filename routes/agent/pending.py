@@ -39,15 +39,33 @@ def resolve_tool_result(command_id, result):
     return True
 
 
-async def _await_tool_result(command_id, timeout=_WRITE_TOOL_TIMEOUT):
+async def _await_tool_result(command_id, timeout=_WRITE_TOOL_TIMEOUT, cancel=None):
+    """等前端把工具结果送回来。
+
+    cancel 是这个回合的 asyncio.Event（用户点「停止」时被 set）。
+    必须一起等：否则用户中断后，主循环还卡在这里等前端——
+    提问面板最长等 300 秒，这段时间回合一直挂在 _RUNNING 里没释放，
+    用户再发消息就会撞上「这张画布上已经有一条对话在运行」，
+    连撞两三次直到那个等待自己超时才恢复（2026-12-21 真实反馈）。
+    """
     future = _pending_tools.get(command_id)
     if future is None:
         return {"error": "工具等待已失效"}
+    waiter = future
     try:
-        # 工具等待前端执行的结果：用户可能正在确认卡上犹豫，
-        # 也可能已经关掉页面。120 秒足够读完卡片再点确认，
-        # 更久则说明页面已经挂了，不能让这条对话一直挂着「执行中」
-        return await asyncio.wait_for(future, timeout=timeout)
+        if cancel is not None and not cancel.is_set():
+            # 两个事件谁先来都行：结果回来了，或者用户喊停
+            stop = asyncio.ensure_future(cancel.wait())
+            done, _pending = await asyncio.wait(
+                {future, stop}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop in done and future not in done:
+                _pending_tools.pop(command_id, None)
+                return {"error": "用户已停止这一轮，工具没有执行", "cancelled": True}
+            if not stop.done():
+                stop.cancel()
+            # 走到这里要么 future 完成，要么整体超时，交给下面的 wait_for 收尾
+        return await asyncio.wait_for(waiter, timeout=timeout)
     except asyncio.TimeoutError:
         _pending_tools.pop(command_id, None)
         return {"error": "等待前端执行超时"}

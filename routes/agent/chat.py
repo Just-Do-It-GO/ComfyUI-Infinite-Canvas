@@ -485,10 +485,16 @@ async def stop_agent_task(request):
     canvas = str(payload.get("canvas") or _DEFAULT_CANVAS)[:120]
     turn = _agent_tools.turn_for(canvas)
     prompt_id = str((turn or {}).get("prompt_id") or "")
+    if turn is not None:
+        # 先无条件置 cancel：这一轮可能正卡在别处（等模型回话、等用户回答提问面板），
+        # 那些地方没有 prompt_id，但它们同样需要知道「用户已经喊停了」。
+        # 以前只在有 prompt_id 时才置，于是模型思考 / 提问面板等待期间点停止完全不起作用，
+        # 主循环继续跑、回合迟迟不释放，用户下一条消息就撞上「已经有一条对话在运行」
+        #（2026-12-21 真实反馈：中断后连撞两次才恢复）
+        turn["cancel"].set()
     if not prompt_id:
-        # 没有正在跑的任务：可能刚跑完、还在等模型回话，前端按本地状态清理即可
-        return web.json_response({"action": "idle"})
-    turn["cancel"].set()
+        # 没有正在跑的 ComfyUI 任务：cancel 已经置了，这一轮会自己收尾
+        return web.json_response({"action": "cancel-only"})
     origin = _comfy_base(request)
     try:
         async with aiohttp.ClientSession() as session:
@@ -721,6 +727,12 @@ async def agent_chat(request):
                 if _client_gone(request):
                     print("[Infinite-Canvas] 客户端已断开，提前结束本轮", flush=True)
                     break
+                # 用户点了「停止」：立刻收手。工具等待已经能被打断，
+                # 但如果这里不检查，循环会接着调下一轮模型——
+                # 回合也就迟迟不结束，用户下一条消息会撞上「已经有一条对话在运行」
+                if turn["cancel"].is_set():
+                    print("[Infinite-Canvas] 用户已停止，结束本轮", flush=True)
+                    break
                 final_round = _round >= rounds
                 if final_round:
                     # 先给用户一句明话：不然模型只说「还有没做完的」，用户会以为它偷懒，
@@ -823,6 +835,12 @@ async def agent_chat(request):
                         await resp.write_eof()
                         return resp
                     async for line in upstream.content:
+                        # 用户点了「停止」就立刻放手：模型的流可能还要几十秒才说完，
+                        # 不在这里检查的话，中断要等这一轮说完才生效，
+                        # 回合一直挂在 RUNNING 里，用户下一条消息直接撞 409
+                        if turn["cancel"].is_set():
+                            print("[Infinite-Canvas] 用户已停止，中断模型输出", flush=True)
+                            break
                         text = line.decode("utf-8", "replace").strip()
                         if not text.startswith("data:"):
                             continue
@@ -871,6 +889,11 @@ async def agent_chat(request):
                     if merged:
                         await resp.write(sse({"usage": merged}))
 
+                # 用户已经喊停：不管收到什么，都别再执行工具、别再调下一轮。
+                # 流被中途打断时 tool_calls 可能只收到半截，拿去执行只会出错
+                if turn["cancel"].is_set():
+                    print("[Infinite-Canvas] 用户已停止，跳过工具执行", flush=True)
+                    break
                 # 模型不再调工具：回答完毕，结束循环
                 if finish_reason != "tool_calls" or not tool_calls:
                     reply_text = "".join(round_text).strip()
@@ -1419,7 +1442,10 @@ async def agent_chat(request):
                                 )
                             )
                             result = await _await_tool_result(
-                                pending_key, timeout=300 if name == "ask_user" else 120
+                                pending_key,
+                                timeout=300 if name == "ask_user" else 120,
+                                # 用户点「停止」时立刻放行，别让回合卡在等待里
+                                cancel=turn["cancel"],
                             )
                             # 执行成功就记下签名，供后面的重复调用直接复用
                             info_done = result if isinstance(result, dict) else {}
