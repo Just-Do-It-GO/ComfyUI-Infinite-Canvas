@@ -709,13 +709,12 @@ function handleToolCall(reply, tc) {
   if (tc.name === "delete_node") {
     op.targetTitle = resolveNodeTitle(tc.args?.nodeTitle) || "";
   }
-  // 自动执行的操作不等用户点确认：先跑完，再把结果卡片放进去。
-  // 不能先 push 再执行，否则会闪一下「执行」按钮又立刻消失
+  // 自动执行的操作不进 pendingOps —— 它在上方的过程流（trace）里已经有记录了，
+  // 再塞一张确认卡就是同一件事显示两遍：卡片还会插在正文中间把文字顶开，
+  // 而且 pendingOps 只活在内存里，刷新就丢。
+  // 现在 pendingOps 只装「真正需要用户点一下」的操作：删节点、记长期指令。
   if (op.auto) {
-    runToolOp(op).then(() => {
-      reply.pendingOps.push(op);
-      followStream();
-    });
+    runToolOp(op).then(() => followStream());
     return;
   }
   reply.pendingOps.push(op);
