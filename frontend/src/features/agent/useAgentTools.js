@@ -629,6 +629,61 @@ async function executeTool(name, args) {
               + "结果落在新节点上（画布上会多出一个节点）",
       };
     }
+    case "stop_node": {
+      const node = findNodeByTitle(args.nodeTitle);
+      if (!node) throw nodeNotFound(args.nodeTitle);
+      const withDownstream = args.downstream !== false;
+
+      // 「在跑」的三种状态：scheduling（刚排上、还没提交）、waiting（等上游）、
+      // queued / running（已提交给 ComfyUI）。只有后面这些才需要动
+      const BUSY = new Set(["scheduling", "waiting", "queued", "running"]);
+      const stateOf = (id) => String(graph.runStates?.[id]?.status || "");
+
+      // 收集要停的节点：目标 + （可选）所有正在等它的下游，沿连线递归。
+      // 为什么必须一起停：下游在 waiting 时，只清上游的话它等不到结果，
+      // 会拿空输入自己跑起来——白跑一份废片，用户还得再发现一次
+      const toStop = [];
+      const seen = new Set();
+      const walk = (id) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        toStop.push(id);
+        if (!withDownstream) return;
+        for (const edge of graph.edges?.value || []) {
+          if (edge.source !== id) continue;
+          // 只有还在忙的下游才跟着停：已经跑完 / 没跑过的不该被波及
+          if (BUSY.has(stateOf(edge.target))) walk(edge.target);
+        }
+      };
+      walk(node.id);
+
+      const titleOf = (id) => graph.findNode?.(id)?.data?.title || id;
+      const before = toStop.map((id) => ({ id, title: titleOf(id), status: stateOf(id) }));
+      const busy = before.filter((row) => BUSY.has(row.status));
+      if (!busy.length) {
+        return {
+          ok: true,
+          message: `「${args.nodeTitle}」现在没有在跑（没有排队、运行中或等待中的任务），不用停。`,
+        };
+      }
+
+      for (const id of toStop) graph.abortPrompt?.(id);
+
+      const stopped = busy.map((row) => `${row.title}（${row.status === "waiting" ? "等待中" : row.status === "queued" ? "排队中" : "运行中"}）`);
+      const skipped = before
+        .filter((row) => !BUSY.has(row.status))
+        .map((row) => row.title);
+      return {
+        ok: true,
+        message:
+          `已停止 ${stopped.length} 个：${stopped.join("、")}。`
+          + (withDownstream && stopped.length > 1
+            ? "这几个的下游是连同一起停的——只停上游的话，下游等不到结果会拿空输入自己跑起来。"
+            : "")
+          + (withDownstream ? "" : "按你说的只停了这个节点，下游如果还在等它，可能会拿空输入跑起来。")
+          + (skipped.length ? `没有在跑、跳过的：${skipped.join("、")}。` : ""),
+      };
+    }
     case "connect_nodes": {
       const from = findNodeByTitle(args.from);
       const to = findNodeByTitle(args.to);

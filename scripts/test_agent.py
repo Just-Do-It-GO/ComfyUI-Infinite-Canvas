@@ -502,6 +502,37 @@ class AgentToolTests(unittest.TestCase):
         self.assertNotIn("run", enum)
         self.assertNotIn("wait", enum)
 
+    def test_stop_node_exists_and_stops_downstream(self):
+        """stop_node 必须存在，且默认连正在等它的下游一起停。
+
+        为什么不连下游不行：下游处在 waiting 时，只清上游的话它等不到结果，
+        waitUpstreamsFree 的轮询会判成「上游空闲了」，于是拿空输入自己提交，
+        白跑一份废片，用户还得再发现一次。
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "stop_node")
+        props = spec["function"]["parameters"]["properties"]
+        self.assertIn("nodeTitle", props)
+        self.assertIn("downstream", props)
+        # 默认是 true：用户说「停」时最合理的行为
+        self.assertIn("默认 true", props["downstream"]["description"])
+        # 必须写明「别用 delete_node」
+        self.assertIn("delete_node", spec["function"]["description"])
+
+        self.assertIn("stop_node", specs_mod.WRITE_TOOLS)
+        self.assertIn("stop_node", specs_mod.AUTO_TOOLS)
+
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        start = src.index('case "stop_node"')
+        end = src.index('case "connect_nodes"')
+        block = src[start:end]
+        # 递归收集下游、只停还在忙的、真去中断
+        self.assertIn("const walk = (id)", block)
+        self.assertIn("graph.abortPrompt?.(", block)
+        self.assertIn('"waiting"', block, "等待中的下游也要能被识别")
+
+        # prompt 里要有「停用 stop_node 不用 delete_node」这条
+        self.assertIn("stop_node", prompts.CANVAS_PROMPT)
+
     def test_run_node_reports_upstream_state(self):
         """run_node 要把上游现状告诉模型：谁有产物、谁还没跑。
 

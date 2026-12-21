@@ -231,6 +231,40 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
+            "name": "stop_node",
+            "description": (
+                "停止节点：中断正在跑的、把它从 ComfyUI 队列里撤掉、取消还在等上游的。\n"
+                "**默认连它的下游一起停**——这一点很重要，别只停一个：\n"
+                "下游如果还在「等上游」，只停上游的话它等不到结果，会拿空输入自己跑起来，"
+                "等于白跑一份废片。所以停 A 时要把排着队等 A 的 B 也一起停掉。\n"
+                "用户说「停一下 / 别跑了 / 中断 / 取消」时用它，不要用 delete_node——"
+                "那是把节点和连线一起删掉，用户要的通常只是停下来。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nodeTitle": {
+                        "type": "string",
+                        "description": (
+                            "要停的节点名。它的下游只要还在等着，会一并停掉。"
+                            "用户说「全停 / 都停掉」时，把每个在跑或排队中的节点各调一次"
+                        ),
+                    },
+                    "downstream": {
+                        "type": "boolean",
+                        "description": (
+                            "是否连同正在等它的下游一起停。默认 true。"
+                            "只有用户明确说「只停这一个，后面照跑」时才传 false"
+                        ),
+                    },
+                },
+                "required": ["nodeTitle"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "connect_nodes",
             "description": (
                 "把上游节点连到下游节点，上游产物（图片/视频）自动流入下游作为输入素材。"
@@ -578,6 +612,7 @@ WRITE_TOOLS = {
     "set_prompt",
     "set_param",
     "run_node",
+    "stop_node",
     "connect_nodes",
     "disconnect_nodes",
     "delete_node",
@@ -601,6 +636,8 @@ AUTO_TOOLS = {
     "canvas_ops",
     # 跑工作流也不损失数据，只是耗时，一起放开
     "run_node",
+    # 停止只是让任务别跑了，不进撤销栈、也不丢数据
+    "stop_node",
 }
 # 仍然要用户点头的只有删节点：容易删错，且删完不易发现
 
