@@ -44,6 +44,64 @@ export function useGraphView({
     });
   }
 
+  // 画布视口那个 DOM 元素：量可用宽度（布局、居中）都要用。
+  // Vue Flow 这里可能给 ref、也可能直接给元素，统一解一下
+  function viewportEl() {
+    const raw = flow.viewportRef;
+    return (raw && raw.value !== undefined ? raw.value : raw) || null;
+  }
+
+  /**
+   * 当前**看得见**的那块画布区域，换算成画布坐标。
+   *
+   * 返回 { left, top, width, height, zoom }：
+   *   left/top   可见区左上角在画布坐标里的位置（agent 面板盖住的部分已经排除）
+   *   width/height 可见区的逻辑宽高（已除以缩放）
+   *
+   * 整理画布要用它当基准：布局如果从固定的 (120,120) 开始铺，
+   * 而用户当前视窗在别处，整理完节点就全跑到视窗外了（2026-12-21 实测）。
+   */
+  function visibleRect() {
+    const el = viewportEl();
+    const zoom = Math.max(0.1, Number(flow.getViewport?.()?.zoom) || Number(viewport?.value?.zoom) || 1);
+    const rect = el?.getBoundingClientRect?.() || null;
+    const originLeft = rect?.left ?? 0;
+    const originTop = rect?.top ?? 0;
+    const width = rect?.width || window.innerWidth || 1440;
+    const height = rect?.height || window.innerHeight || 900;
+
+    // agent 面板浮在左边：把被盖住的一条排除，剩下的才是真正看得见的区域
+    let left = originLeft;
+    let visible = width;
+    try {
+      const panel = document.querySelector(".agent-panel");
+      if (panel) {
+        const pr = panel.getBoundingClientRect();
+        const covered = pr.right - originLeft;
+        if (covered > 0 && covered < width) {
+          left = originLeft + covered;
+          visible = width - covered;
+        }
+      }
+    } catch {
+      /* 取不到面板就按整块算 */
+    }
+
+    // 顶部那排胶囊（快捷键 / 提示词 / 资产库 / 日志 / 菜单）浮在画布上方：
+    // 胶囊本体 30px + 上边距 12px，再留 24px 呼吸空间。不扣掉它的话，
+    // 节点会贴着画布最上沿建，第一行正好藏在标题栏背后
+    //（2026-12-21 实测：整块布局被顶部 UI 挡住）
+    const TOP_UI = 66;
+    const topLeft = flow.screenToFlowCoordinate({ x: left, y: originTop + TOP_UI });
+    return {
+      left: Math.round(topLeft.x),
+      top: Math.round(topLeft.y),
+      width: visible / zoom,
+      height: (height - TOP_UI) / zoom,
+      zoom,
+    };
+  }
+
   // 全览：把包含所有节点的区域缩放到视口里
   function fitCanvas() {
     flow.fitView({ padding: 0.18, includeHiddenNodes: false });
@@ -249,6 +307,7 @@ export function useGraphView({
 
   return {
     fitCanvas, focusNode, locateByTitle, onDblClick, trackConnectPointer,
+    viewportEl, visibleRect,
     offConnect, offConnectStart, offConnectEnd,
   };
 }

@@ -39,6 +39,20 @@ def _flatten_params(raw):
     return flat
 
 
+def _point_of(raw):
+    """{x, y} / {w, h} 归一：读不到就给 0，别让一个坏字段把整份快照拒掉"""
+    if not isinstance(raw, dict):
+        return {"x": 0, "y": 0}
+    out = {}
+    for key in ("x", "y", "w", "h"):
+        if key in raw:
+            try:
+                out[key] = int(round(float(raw.get(key) or 0)))
+            except (TypeError, ValueError):
+                out[key] = 0
+    return out or {"x": 0, "y": 0}
+
+
 async def save_canvas_snapshot(request):
     try:
         payload = await request.json()
@@ -68,6 +82,10 @@ async def save_canvas_snapshot(request):
                 # 会不会因为「已有产物」而派出多余的下游节点
                 "mediaCount": _count_of(data.get("mediaCount")),
                 "inputCount": _count_of(data.get("inputCount")),
+                # 坐标和尺寸：助手要排布就得知道谁在哪、占多大。不给的话
+                # 用户说「把视频排成一排」它只能盲调，改完也说不出对不对
+                "position": _point_of(node.get("position")),
+                "size": _point_of(node.get("size")),
             }
         )
     edges = payload.get("edges") if isinstance(payload.get("edges"), list) else []
@@ -80,7 +98,14 @@ async def save_canvas_snapshot(request):
     seq = int(seq) if isinstance(seq, (int, float)) else 0
     if seq and seq < slot.get("seq", 0):
         return web.json_response({"ok": True, "stale": True})
+    # 画布上一共有多少节点：上报的只是视窗内那部分，
+    # 把总数带上模型才知道「你看到的是局部，画布上还有更多」
+    try:
+        total_nodes = max(int(payload.get("totalNodes") or 0), len(cleaned))
+    except (TypeError, ValueError):
+        total_nodes = len(cleaned)
     slot["data"] = {
+        "totalNodes": total_nodes,
         "nodes": cleaned,
         "edges": [
             {"source": str(e.get("source") or ""), "target": str(e.get("target") or "")}

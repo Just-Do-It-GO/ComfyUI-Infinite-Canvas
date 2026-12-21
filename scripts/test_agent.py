@@ -1094,6 +1094,31 @@ class AgentToolTests(unittest.TestCase):
         # 完整版要保留名单，用户点名时能对上
         self.assertIn("节点0", full)
 
+    def test_overview_line_always_present(self):
+        """画布概况行要一直在：上千节点的画布不给总数，
+        模型会把「名单里没有」当成「画布上没有」"""
+        nodes = [{"id": "a", "title": "视频1", "type": "workflow"}]
+        route_state._snapshot_of("snap-overview")["data"] = {
+            "totalNodes": 1243,
+            "nodes": nodes,
+            "edges": [],
+        }
+        full = route_messages._canvas_context("snap-overview", detailed=True)
+        lite = route_messages._canvas_context("snap-overview", detailed=False)
+        # 两个模式都要带上总数
+        self.assertIn("1243", full)
+        self.assertIn("1243", lite)
+        self.assertIn("画布概况", full)
+        # 只上报了 1 个、总数 1243 → 必须说明这是局部
+        self.assertIn("只覆盖视窗附近", full)
+        # 总数就等于实际数量时，不该再喊「只覆盖视窗附近」
+        route_state._snapshot_of("snap-small")["data"] = {
+            "totalNodes": 1, "nodes": nodes, "edges": [],
+        }
+        small = route_messages._canvas_context("snap-small", detailed=True)
+        self.assertNotIn("只覆盖视窗附近", small)
+        self.assertIn("不在这份名单里的节点名不存在", small)
+
     def test_full_snapshot_only_for_canvas_topics(self):
         """判断依据是本轮提问，闲聊 / 交代规则都不该展开画布"""
         f = route_messages._needs_full_snapshot

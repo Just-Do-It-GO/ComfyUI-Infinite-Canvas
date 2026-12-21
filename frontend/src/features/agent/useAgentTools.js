@@ -8,6 +8,9 @@ import { inject } from "vue";
 import { toast } from "../../shared/useToast.js";
 import { fetchAssets } from "../library/api.js";
 import { loadWorkflowFields } from "../../shared/useWorkflowFields.js";
+import {
+  parseAspect, planCreationSlots, planLayout, sizeForAspect, zoneOf, zoneOfContent,
+} from "../canvas/graph/tidyLayout.js";
 import { fetchAgentConfig, reportToolResult, saveAgentConfig, stopAgent } from "./api.js";
 
 export function useAgentTools() {
@@ -750,6 +753,313 @@ async function executeTool(name, args) {
           + (skipped.length ? `没有在跑、跳过的：${skipped.join("、")}。` : ""),
       };
     }
+    case "rename_node": {
+      const node = findNodeByTitle(args.nodeTitle);
+      if (!node) throw nodeNotFound(args.nodeTitle);
+      const next = String(args.newTitle || "").trim();
+      if (!next) throw new Error("新名字不能为空");
+      if (next.length > 60) throw new Error("名字太长了（上限 60 字），说短一点");
+      const before = String(node.data.title || node.id);
+      if (before === next) {
+        return { ok: true, message: `「${before}」本来就叫这个，没有改。` };
+      }
+      // 重名检查：画布上已经有同名节点时，以后按名字找节点会取错
+      const clash = (graph.nodes?.value || []).find(
+        (n) => n.id !== node.id && String(n.data?.title || "") === next,
+      );
+      if (clash) {
+        throw new Error(`画布上已经有一个叫「${next}」的节点了，换一个名字（否则以后按名字找不到对的那个）`);
+      }
+      graph.captureUndo?.();
+      const applied = graph.renameNode?.(node.id, next);
+      if (!applied) throw new Error(`改名「${before}」→「${next}」失败`);
+      return { ok: true, message: `已把「${before}」改名为「${next}」。` };
+    }
+    case "tidy_canvas": {
+      // 按区摆整齐：人物 / 四视图 / 场景各占一块，视频一条链一排。
+      // 尺寸先按工作流的「宽高比」字段推算——9:16 的节点跑完会比 16:9 高三倍，
+      // 按默认尺寸摆的话，素材一落定就会压住下面那排。
+      const LAYOUTS = ["lanes", "chain", "row", "column"];
+      const layoutMode = LAYOUTS.includes(args.layout) ? args.layout : "auto";
+      // 用户可调的排法参数：指定列数 / 间距 / 只排某几个区。不填就走自动算
+      let wantColumns = null;
+      if (args.columns && typeof args.columns === "object") {
+        // 按区指定：{"图片": 2, "视频素材": 4}
+        const map = {};
+        for (const [zone, value] of Object.entries(args.columns)) {
+          const n = Math.floor(Number(value));
+          if (n > 0) map[String(zone)] = n;
+        }
+        if (Object.keys(map).length) wantColumns = map;
+      } else if (Number(args.columns) > 0) {
+        wantColumns = Math.floor(Number(args.columns));
+      }
+      const wantGap = Number(args.gap) > 0 ? Math.floor(Number(args.gap)) : null;
+      const wantZones = Array.isArray(args.zones) && args.zones.length
+        ? args.zones.map((z) => String(z))
+        : null;
+      // 整理范围：默认只动视窗附近的节点。上千节点的画布全量重排既慢，
+      // 也不是用户想要的——他说「整理一下」指的是眼前这一片
+      const scopeAll = String(args.scope || "viewport") === "all";
+      const everyNode = (graph.nodes?.value || []).filter((n) => n && n.data);
+      let list = everyNode;
+      if (!scopeAll) {
+        let area = null;
+        try {
+          area = graph.visibleRect?.() || null;
+        } catch {
+          area = null;
+        }
+        if (area && area.width > 0) {
+          // 外扩半个视窗，边界上的节点也算进来
+          const padX = area.width * 0.5;
+          const padY = area.height * 0.5;
+          const left = area.left - padX;
+          const top = area.top - padY;
+          const right = area.left + area.width + padX;
+          const bottom = area.top + area.height + padY;
+          const near = everyNode.filter((n) => {
+            // 位置一律从 Vue Flow store 读：v-model 那份可能还没同步
+            const live = graph.findNode?.(n.id) || n;
+            const x = Number(live.position?.x) || 0;
+            const y = Number(live.position?.y) || 0;
+            const w = Number(n.data?.w) || 454;
+            const h = Number(n.data?.h) || 226;
+            return x < right && left < x + w && y < bottom && top < y + h;
+          });
+          // 视窗附近一个都没有：说明用户滚到了空白处。这时候**不能退回全部**——
+          // 全部节点分散在画布各处，按视窗为基准排版会把它们整批搬到视窗里，
+          // 用户看到的就是「我明明在很远处操作这三个，它们却飞回上面那一坨」
+          //（2026-12-21 实测）。就地返回，让模型知道该让用户先滚到目标节点附近
+          if (!near.length) {
+            return {
+              ok: true,
+              message:
+                "当前视窗附近没有节点。整理只作用于看得见的那一片——"
+                + "让用户先滚到要整理的节点旁边，或者说「整理整个画布」我再按 all 处理。",
+            };
+          }
+          list = near;
+        }
+      }
+      if (list.length < 2) {
+        return { ok: true, message: "画布上不到两个节点，没什么可整理的。" };
+      }
+
+      const aspectOf = (node) => {
+        // 节点参数里找「宽高比」类字段（不同工作流 label 不同：宽高比 / 比例 / aspect_ratio）
+        const params = node.data.params || {};
+        for (const group of Object.values(params)) {
+          if (!group || typeof group !== "object") continue;
+          for (const [key, value] of Object.entries(group)) {
+            if (!/aspect|ratio|比例|宽高/i.test(String(key))) continue;
+            const parsed = parseAspect(value);
+            if (parsed) return parsed;
+          }
+        }
+        // 素材节点：已经挂了图或视频，按首个素材画幅算
+        const media = node.data.media || node.data.inputMedia || [];
+        const first = media.find((m) => m && (m.kind === "image" || m.kind === "video") && (m.width || m.w));
+        if (first) {
+          const w = Number(first.width || first.w);
+          const h = Number(first.height || first.h);
+          if (w > 0 && h > 0) return w / h;
+        }
+        return null;
+      };
+
+      const prepared = list.map((node) => {
+        const size = sizeForAspect(aspectOf(node));
+        let zone = zoneOf(node.data.title);
+        // 标题是文件名时（ComfyUI_Krea2_00001_.png / A_guideVideo.mp4），
+        // 中文关键词一个都命中不了。这时按节点里装的素材类型兜底分区，
+        // 图片归一堆、视频归一堆，用户说「把图片节点竖排」才有得排
+        if (zone === "其他") {
+          const media = [
+            ...(node.data.media || []),
+            ...(node.data.inputMedia || []),
+          ].map((item) => String(item?.kind || "image"));
+          zone = zoneOfContent({
+            hasWorkflow: !!node.data.workflow,
+            mediaKinds: [...new Set(media)],
+          });
+        }
+        return {
+          id: String(node.id),
+          title: String(node.data.title || node.id),
+          zone,
+          width: size.width,
+          height: size.height,
+        };
+      });
+
+      // 以「当前看得见的那块画布」为基准铺：左上角当起点、宽度当可用宽度。
+      // 以前从固定的 (120,120) 开始铺，用户视窗在别处时整理完节点全跑到视窗外，
+      // 等于整理完反而看不见了（2026-12-21 实测）
+      let area = null;
+      try {
+        area = graph.visibleRect?.() || null;
+      } catch {
+        area = null;
+      }
+      // 取不到可见区（老版本 / 挂渲染异常）时退回整块视口，至少别崩
+      if (!area || !(area.width > 0)) {
+        const el = graph.viewportEl?.() || null;
+        const fullW = (el && el.clientWidth) || window.innerWidth || 1440;
+        const zoom = Math.max(0.1, Number(graph.viewport?.value?.zoom) || 1);
+        area = { left: 0, top: 0, width: fullW / zoom, height: window.innerHeight / zoom, zoom };
+      }
+
+      // 只整理视窗附近时，布局区域要跟着**这批节点所在的位置**走，
+      // 而不是当前视窗。否则用户视窗停在别处、只整理了远处的三个节点时，
+      // 排版会拿「视窗」当基准，把它们拽到视窗里——看起来就是「飞到上面那一坨去了」
+      //（2026-12-21 实测：在很远的地方整理三个节点，它们跳回了上方那一堆）
+      if (!scopeAll && prepared.length) {
+        const xs = prepared.map((p) => {
+          const node = list.find((n) => String(n.id) === p.id);
+          return {
+            x: Number(node?.position?.x) || 0,
+            y: Number(node?.position?.y) || 0,
+            w: p.width,
+            h: p.height,
+          };
+        });
+        const padX = Math.max(200, area.width * 0.25);
+        const padY = Math.max(200, area.height * 0.25);
+        const left = Math.min(...xs.map((b) => b.x)) - padX;
+        const right = Math.max(...xs.map((b) => b.x + b.w)) + padX;
+        const top = Math.min(...xs.map((b) => b.y)) - padY;
+        const bottom = Math.max(...xs.map((b) => b.y + b.h)) + padY;
+        area = {
+          left: left,
+          top: top,
+          width: Math.max(area.width, right - left),
+          height: Math.max(area.height, bottom - top),
+          zoom: area.zoom,
+        };
+      }
+      const usable = Math.max(600, area.width - 80);
+
+      const edges = (graph.edges?.value || []).map((e) => ({ source: e.source, target: e.target }));
+      const mode = layoutMode === "auto" ? "lanes" : layoutMode;
+      // 先以可见区左上角为原点排一遍，再把整块内容挪到可见区里居中偏上。
+      // 只按左上角铺的话，用户视窗停得比较高时会贴顶；停得偏右时会挤在左边
+      //（2026-12-21 实测：整块内容落在视窗左上角，右边空一大片）
+      const { positions, stats } = planLayout(prepared, edges, usable, {
+        layout: mode,
+        originX: 0,
+        originY: 0,
+        ...(wantColumns ? { columns: wantColumns } : {}),
+        ...(wantGap ? { gap: wantGap } : {}),
+        ...(wantZones ? { zones: wantZones } : {}),
+      });
+
+      // 算内容包围盒，居中到可见区（水平居中、垂直从 1/4 处开始，
+      // 让上方留出一点呼吸、下方留出滚动余量）
+      const boxes = prepared
+        .filter((item) => positions[item.id])
+        .map((item) => ({ x: positions[item.id].x, y: positions[item.id].y, w: item.width, h: item.height }));
+      if (boxes.length) {
+        const minX = Math.min(...boxes.map((b) => b.x));
+        const minY = Math.min(...boxes.map((b) => b.y));
+        const maxX = Math.max(...boxes.map((b) => b.x + b.w));
+        const maxY = Math.max(...boxes.map((b) => b.y + b.h));
+        const contentW = maxX - minX;
+        const contentH = maxY - minY;
+        // 这批节点整理前的位置：定位要「尽量别动它们」，先取原包围盒
+        // 读「整理前的位置」一定要走 findNode（Vue Flow 的实时 store）：
+        // graph.nodes（v-model 那份）要等一个 tick 才同步，拿到的可能是旧坐标，
+        // 甚至刚建好的节点根本没有 position → 全读成 0 → 整块内容被平移到原点
+        const nodeOf = (id) => graph.findNode?.(id) || list.find((n) => String(n.id) === id);
+        const before = prepared
+          .filter((item) => positions[item.id])
+          .map((item) => {
+            const node = nodeOf(item.id);
+            return node
+              ? { x: Number(node.position?.x) || 0, y: Number(node.position?.y) || 0, w: item.width, h: item.height }
+              : null;
+          })
+          .filter(Boolean);
+        // 水平：同样优先贴着这批节点原来的左边，
+        // 只有会让内容整体跑到可见区外（左边被面板挡、右边超出）时才拉回来
+        // 水平：直接用这批节点原来的左边。
+        // 以前会再把结果夹进 [area.left+40, area.right] —— 而 area 本身是
+        // 由「当前节点位置外扩 1/4 视窗」算出来的，夹一次就往左挪一次，
+        // 连续整理几次节点会一路漂走（2026-12-21 实测：三次后偏了 300px）
+        const keepLeft = before.length ? Math.min(...before.map((b) => b.x)) : minX;
+        const dx = Math.round(keepLeft) - minX;
+        // 垂直：尽量贴着这批节点原来的位置，别把它们搬到视窗别处去。
+        // 以前无条件从「可见区上方 1/5」起铺——scope=viewport 会选中视窗外围
+        // 半屏的节点，它们原本在视窗上下都有，整理完被整批拽到那个固定 y 上，
+        // 用户看到的就是「整理一下，节点全跑别的地方去了」（2026-12-21 实测）。
+        //
+        // 做法：先按节点原有包围盒的顶边对齐；如果这个位置会让内容整体跑到
+        // 视窗外面（太靠上会被标题栏挡、太靠下又看不见），才拉回可见区内。
+        // 垂直：同样直接用原来的顶边，不再夹回 area
+        const keepTop = before.length ? Math.min(...before.map((b) => b.y)) : minY;
+        const dy = Math.round(keepTop) - minY;
+        for (const id of Object.keys(positions)) {
+          positions[id] = { x: positions[id].x + dx, y: positions[id].y + dy };
+        }
+      }
+
+      const moving = prepared.filter((item) => {
+        const target = positions[item.id];
+        const node = graph.findNode?.(item.id) || list.find((n) => String(n.id) === item.id);
+        // positions 里没有 = 这个节点不在本次整理的区里，保持原地
+        if (!target || !node) return false;
+        const x = Number(node.position?.x) || 0;
+        const y = Number(node.position?.y) || 0;
+        return Math.abs(x - target.x) > 2 || Math.abs(y - target.y) > 2;
+      });
+
+      if (!moving.length) {
+        return { ok: true, message: `画布已经是整齐的（${prepared.length} 个节点），不用动。` };
+      }
+
+      // 整次整理只进一条撤销记录：用户按一次 Ctrl+Z 全部回原位，
+      // 而不是按 27 次才退回去。传 true 是强制压栈——不然 1.2 秒内的
+      // 连续操作会被合并，整理可能和上一步挤成一条
+      if (!args.dry_run) graph.captureUndo?.(true);
+
+      for (const item of moving) {
+        const target = positions[item.id];
+        const node = graph.findNode?.(item.id) || list.find((n) => String(n.id) === item.id);
+        if (!node || !target) continue;
+        if (args.dry_run) continue;
+        // 和拖拽时的写法保持一致：直接给 position 换一个新对象。
+        // 不要碰 computedPosition —— 那是 Vue Flow 自己算出来的只读值
+        node.position = { x: target.x, y: target.y };
+      }
+
+      const zoneText = Object.entries(stats.zones)
+        .map(([zone, count]) => `${zone} ${count} 个`)
+        .join("、");
+      const chainText = mode === "lanes" && stats.chains ? `，视频分成 ${stats.chains} 条链、每条一排` : "";
+      if (args.dry_run) {
+        return { ok: true, message: `（演练）准备整理 ${moving.length} 个节点：${zoneText}${chainText}。画布没有改动。` };
+      }
+      // 位置不对时，把「整理前后这批节点的包围盒」一并写进返回，用户和模型
+      // 都能一眼看出是「选区选错了」还是「定位算歪了」——以前只报“已整理 N 个”，
+      // 出问题完全靠用户截图去猜（2026-12-21 反复排查三轮）
+      const oldBox = prepared.map((item) => {
+        const node = list.find((n) => String(n.id) === item.id);
+        return { x: Number(node?.position?.x) || 0, y: Number(node?.position?.y) || 0 };
+      }).filter(() => true);
+      const newBox = moving
+        .map((item) => positions[item.id])
+        .filter(Boolean);
+      const boxOf = (rows) => (rows.length
+        ? `(${Math.round(Math.min(...rows.map((r) => r.x)) ?? 0)}, ${Math.round(Math.min(...rows.map((r) => r.y)) ?? 0)})`
+        : "");
+      return {
+        ok: true,
+        message:
+          `已整理 ${moving.length} 个节点：${zoneText}${chainText}。`
+          + `位置从 ${boxOf(oldBox)} 到 ${boxOf(newBox)}。`
+          + "按一次 Ctrl+Z 可以全部退回原来的位置。",
+      };
+    }
     case "connect_nodes": {
       const from = findNodeByTitle(args.from);
       const to = findNodeByTitle(args.to);
@@ -885,6 +1195,15 @@ async function executeTool(name, args) {
               op.__field = field;
             }
             if (kind === "prompt" && op.text != null) op.__text = String(op.text);
+          } else if (kind === "move") {
+            // 单个节点挪位置。预检只校验「节点找得到、坐标是数字」，
+            // 真正的赋值在第二遍执行里
+            const nodeName = resolveName(op.node);
+            if (!nodeName) throw new Error("需要 node");
+            if (!findNodeByTitle(nodeName)) throw new Error(`画布上找不到节点「${nodeName}」`);
+            if (!Number.isFinite(Number(op.x)) || !Number.isFinite(Number(op.y))) {
+              throw new Error("move 需要 x 和 y 两个数字坐标");
+            }
           } else {
             throw new Error(`未知 op「${kind}」`);
           }
@@ -910,6 +1229,30 @@ async function executeTool(name, args) {
       // 要删的「用户已有节点」：不在执行循环里删，攒起来统一确认
       const userNodesToDelete = [];
 
+      // 建节点的落点先一次算好。以前每个节点都调 slotInView()，它是
+      // 「从视窗中心找第一个空位」——一次建 20 个时第 1 个落在正中间、
+      // 后面往右往下挤，整块布局向右上溢出、左上角空一大片（2026-12-21 实测）。
+      // 这里改成从可见区左上角整块铺，撞上已有节点就跳过那些格子。
+      const nodeOpCount = orderedOps.filter((op) => String(op.op || "") === "node").length;
+      let creationSlots = [];
+      if (nodeOpCount > 1) {
+        try {
+          const area = graph.visibleRect?.() || null;
+          const occupied = (graph.nodes?.value || []).map((n) => ({
+            x: Number(n.position?.x) || 0,
+            y: Number(n.position?.y) || 0,
+            width: Number(n.data?.w) || 454,
+            height: Number(n.data?.h) || 226,
+          }));
+          if (area && area.width > 0) {
+            creationSlots = planCreationSlots(nodeOpCount, area, occupied) || [];
+          }
+        } catch {
+          creationSlots = [];
+        }
+      }
+      let slotCursor = 0;
+
       for (const op of orderedOps) {
         const i = Number.isInteger(op.__index) ? op.__index : 0;
         const kind = String(op.op || "");
@@ -917,10 +1260,10 @@ async function executeTool(name, args) {
           const id = String(op.id || "").trim();
           const title = idToTitle.get(id) || id;
           const ref = String(op.ref || "").trim();
-          // slotInView(width, height) 只认两个数；以前传 {offset:i} 进去，
-          // width 变成对象 → 坐标算成 NaN → 所有节点叠在同一处。
-          // 每次建之前重新算：addNode 之后占用区变了，下一次要落新空位
-          const slot = graph.slotInView?.() || { x: 0, y: 0 };
+          // 优先用预规划好的落点（从可见区左上角整块铺）；只有一个节点、
+          // 或者算不出可见区时，退回 slotInView 就近找空位
+          const slot = creationSlots[slotCursor] || graph.slotInView?.() || { x: 0, y: 0 };
+          slotCursor += 1;
           const nodeId = graph.addNode(slot);
           if (!nodeId) throw new Error(`建节点「${title}」失败`);
           const node = graph.findNode?.(nodeId);
@@ -985,6 +1328,66 @@ async function executeTool(name, args) {
           }
           // 调用之前就存在的节点：可能是用户建的，等所有操作跑完再统一问
           userNodesToDelete.push({ op, node, index: i });
+        } else if (kind === "move") {
+          // 单个节点挪位置：整理整张画布用 tidy_canvas，这个用来按用户
+          // 说的顺序摆、或者微调某一个（tidy_canvas 会整张重排，改不了单个）
+          const node = findNodeByTitle(resolveName(op.node));
+          if (!node) { problems.push(`第 ${i + 1} 个操作：找不到要移动的节点`); continue; }
+          // 支持两种写法：绝对坐标 x/y，或相对当前位置的偏移 dx/dy。
+          // 相对写法是给模型用的常态——它常常不知道节点在哪，
+          // 从 (0,0) 开始铺会把节点从原位置拽到画布原点（2026-12-21 实测）
+          const curX0 = Number(node.position?.x) || 0;
+          const curY0 = Number(node.position?.y) || 0;
+          const hasDelta = Number.isFinite(Number(op.dx)) || Number.isFinite(Number(op.dy));
+          const nx = hasDelta
+            ? curX0 + (Number.isFinite(Number(op.dx)) ? Number(op.dx) : 0)
+            : Number(op.x);
+          const ny = hasDelta
+            ? curY0 + (Number.isFinite(Number(op.dy)) ? Number(op.dy) : 0)
+            : Number(op.y);
+          if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+            problems.push(`第 ${i + 1} 个操作：move 需要 x/y（绝对坐标）或 dx/dy（相对偏移）`);
+            continue;
+          }
+          // 坐标必须在画布现有内容的合理范围里。模型看不到视窗坐标时会瞎编
+          // （2026-12-21 实测：把节点挪到 (39000, -38000)，整片画布空掉），
+          // 这种值一律拒绝，让它改用 tidy_canvas 或先 inspect 拿真实坐标
+          const LIMIT = 200000;
+          if (Math.abs(nx) > LIMIT || Math.abs(ny) > LIMIT) {
+            problems.push(
+              `第 ${i + 1} 个操作：坐标 (${Math.round(nx)}, ${Math.round(ny)}) 太离谱，已拒绝。`
+              + "需要排布请用 tidy_canvas；要精确挪某个节点，先 inspect 拿它当前的坐标再在此基础上加减",
+            );
+            continue;
+          }
+          // 和现有内容比：跳到离所有人几十万像素外的地方必然是瞎编
+          const others = (graph.nodes?.value || []).filter((n) => n.id !== node.id);
+          if (others.length) {
+            const near = others.some((n) => {
+              const x = Number(n.position?.x) || 0;
+              const y = Number(n.position?.y) || 0;
+              return Math.abs(x - nx) < 20000 && Math.abs(y - ny) < 20000;
+            });
+            if (!near) {
+              problems.push(
+                `第 ${i + 1} 个操作：目标坐标 (${Math.round(nx)}, ${Math.round(ny)}) 离画布上所有节点都超过 2 万像素，`
+                + "像是猜的，已拒绝。先 inspect 看节点当前位置，再按增量挪",
+              );
+              continue;
+            }
+          }
+          const curX = Number(node.position?.x) || 0;
+          const curY = Number(node.position?.y) || 0;
+          if (Math.abs(curX - nx) < 2 && Math.abs(curY - ny) < 2) {
+            // 目标位置就是当前位置：模型多半是从 inspect 里读到坐标又原样写回来，
+            // 以为自己「排」了一次。如实告诉它已经在那个位置，别算成功
+            problems.push(
+              `第 ${i + 1} 个操作：「${op.node}」已经在 (${Math.round(curX)}, ${Math.round(curY)})，`
+              + "move 没产生任何变化。要调整顺序请给不同的坐标",
+            );
+            continue;
+          }
+          node.position = { x: Math.round(nx), y: Math.round(ny) };
         } else if (kind === "param" || kind === "prompt") {
           const node = findNodeByTitle(resolveName(op.node));
           if (!node) { problems.push(`第 ${i + 1} 个操作：找不到节点，参数没设上`); continue; }

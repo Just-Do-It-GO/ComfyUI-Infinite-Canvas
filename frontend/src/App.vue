@@ -214,6 +214,8 @@ const {
   boxSelectedIds,
   visibleNodeIds,
   viewport,
+  viewportEl,
+  visibleRect,
   runStates,
   submitExecution,
   trackPrompt,
@@ -393,6 +395,51 @@ function closeAgentPanel() {
 let snapshotTimer = 0;
 let snapshotDebounce = 0;
 
+/** 快照里要上报的节点：视窗内的那些（含一点外扩，避免边界上的节点被漏掉）。
+ *
+ * 上限再兜一层：视窗里真挤了 500 个也截到 120，
+ * 剩下的靠 totalNodes 让模型知道还有多少。
+ */
+const SNAPSHOT_MAX_NODES = 120;
+function visibleNodesForSnapshot() {
+  const all = nodes.value || [];
+  if (!all.length) return all;
+  let rect = null;
+  try {
+    rect = visibleRect?.() || null;
+  } catch {
+    rect = null;
+  }
+  if (!rect || !(rect.width > 0)) return all.slice(0, SNAPSHOT_MAX_NODES);
+  // 外扩半个视窗：用户往往在边界外一点的地方操作，全漏掉反而不对
+  const padX = rect.width * 0.5;
+  const padY = rect.height * 0.5;
+  const left = rect.left - padX;
+  const top = rect.top - padY;
+  const right = rect.left + rect.width + padX;
+  const bottom = rect.top + rect.height + padY;
+  const picked = all.filter((n) => {
+    const x = Number(n.position?.x) || 0;
+    const y = Number(n.position?.y) || 0;
+    const w = Number(n.data?.w) || 454;
+    const h = Number(n.data?.h) || 226;
+    return x < right && left < x + w && y < bottom && top < y + h;
+  });
+  // 视窗内一个都没有（用户滚到空白处）：退回最近的若干个，别让模型以为画布是空的
+  if (!picked.length) {
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    return [...all]
+      .sort((a, b) => {
+        const da = Math.hypot((a.position?.x || 0) - cx, (a.position?.y || 0) - cy);
+        const db = Math.hypot((b.position?.x || 0) - cx, (b.position?.y || 0) - cy);
+        return da - db;
+      })
+      .slice(0, 12);
+  }
+  return picked.slice(0, SNAPSHOT_MAX_NODES);
+}
+
 async function reportCanvasSnapshot() {
   // Vue Flow 用 flow.addNodes 建节点，nodes（v-model）要等下一个 tick 才同步；
   // 助手刚建完节点紧接着查画布时，不等这一步就会看到「画布上没有节点」
@@ -403,9 +450,25 @@ async function reportCanvasSnapshot() {
     seq: Date.now(),
     // 画布 id：后端按画布分别存快照，多标签页 / 多画布不会互相覆盖
     canvas: canvasIdOf(),
-    nodes: nodes.value.map((n) => ({
+    // 只上报「视窗内的节点」：上千个节点的画布全量塞给模型，
+    // 光节点清单就要 80k token，比整个上下文还大（2026-12-21 估算）。
+    // 用户说「把视频排成一排」时指的也只是他看得见的那几个。
+    // 视窗外的靠 totalNodes 让他知道「还有多少」，需要时用 scope=all 显式处理。
+    totalNodes: nodes.value.length,
+    nodes: visibleNodesForSnapshot().map((n) => ({
       id: n.id,
       type: n.type,
+      // 坐标和尺寸：助手要排布就得知道现在谁在哪、占多大。
+      // 以前只给清单不给坐标，用户说「把视频排成一排」时它只能盲调，
+      // 改完还说不出到底对不对（2026-12-21 实测，连着试了七八轮）
+      position: {
+        x: Math.round(Number(n.position?.x) || 0),
+        y: Math.round(Number(n.position?.y) || 0),
+      },
+      size: {
+        w: Math.round(Number(n.data?.w) || 0),
+        h: Math.round(Number(n.data?.h) || 0),
+      },
       data: {
         title: n.data?.title || "",
         workflow: n.data?.workflow || "",
@@ -954,6 +1017,9 @@ provide("canvasGraph", {
   boxSelectedIds,
   visibleNodeIds,
   viewport,
+  // 画布视口 DOM：agent 整理画布时要量「面板右侧还剩多宽」
+  viewportEl,
+  visibleRect,
   runStates,
   preprocessStates,
   edgeFlow,

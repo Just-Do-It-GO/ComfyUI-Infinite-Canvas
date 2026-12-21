@@ -440,18 +440,42 @@ def _canvas_context(canvas_id=None, detailed=True):
     #（真实案例：用户连说四遍「以后改图都用 qwen2.1」，agent 每轮只回「画布状态已同步」）
     if not detailed:
         edge_n = len(data.get("edges") or [])
+        total_n = _count_of(data.get("totalNodes"))
+        # 报总数而不是本次列出几个：精简模式下 nodes 可能只是视窗附近那一批，
+        # 说「有 1 个节点」而实际有 1243 个，模型会当真
+        count_text = str(total_n) if total_n > len(titles) else str(len(titles))
         return (
-            f"画布上现在有 {len(titles)} 个节点"
+            f"画布上现在有 {count_text} 个节点"
             + (f"、{edge_n} 条连线" if edge_n else "")
             + "（这次没有展开细节）。需要节点名 / 工作流 / 参数时调用 inspect（targets 选 canvas）。"
         )
     shown = "、".join(f"「{title}」" for title in titles[:40])
     more = f" 等 {len(titles)} 个" if len(titles) > 40 else ""
-    lines = [
-        f"画布节点名单（共 {len(titles)} 个）：{shown}{more}。"
-        "不在这份名单里的节点名不存在：用户点名的节点不在名单里时，"
-        "如实说画布上没有它，不要断言它存在，也不要 add_node 建同名节点。"
-    ]
+    # 上报的只是视窗内那部分节点；画布上总数更多时要说清楚，
+    # 否则模型会把「名单里没有」当成「画布上没有」
+    total_nodes = _count_of(data.get("totalNodes"))
+    partial = total_nodes > len(nodes)
+    # 概况行：不管这次是不是只给了局部，都先告诉模型画布的规模。
+    # 上千节点的画布如果不给这一句，模型会把「名单里没有」当成「画布上没有」；
+    # 而视窗内恰好装下全部时（120 个以内），下面那句「只覆盖视窗附近」
+    # 又不会出现，模型连总数都拿不到（2026-12-21 讨论后补上）
+    if total_nodes > 0:
+        lines = [f"画布概况：共 {total_nodes} 个节点、{len(data.get('edges') or [])} 条连线。"]
+    else:
+        lines = []
+    lines.append(
+        f"画布节点名单（{len(titles)} 个"
+        + (f"，画布上一共 {total_nodes} 个，这里只列出当前视窗附近的" if partial else "")
+        + f"）：{shown}{more}。"
+        + (
+            "**这份名单只覆盖视窗附近**：不在名单里的节点可能只是没滚到，"
+            "不要断言「画布上没有它」。要处理视窗外的节点，让用户滚过去再说一次，"
+            "或者用 tidy_canvas(scope=\"all\") 明确要求整理全画布。"
+            if partial
+            else "不在这份名单里的节点名不存在：用户点名的节点不在名单里时，"
+                 "如实说画布上没有它，不要断言它存在，也不要 add_node 建同名节点。"
+        )
+    )
     # 重名提醒：按名字找节点时工具只取第一个命中，模型不知道重名就会悄悄操作错节点
     counts = Counter(titles)
     dups = [title for title in dict.fromkeys(titles) if counts[title] > 1]
@@ -494,6 +518,24 @@ def _canvas_context(canvas_id=None, detailed=True):
             if inputs:
                 parts.append(f"输入素材 {inputs} 张")
             media_str = "，" + "、".join(parts)
+        # 坐标：用户说「视频排成一排」「图放视频下面」时，模型得先知道
+        # 现在谁在哪儿。以前只给清单不给坐标，它只能盲调 tidy_canvas，
+        # 改完也说不出对不对（2026-12-21 实测，连着试了七八轮）
+        pos = node.get("position") or {}
+        size = node.get("size") or {}
+        try:
+            px = int(pos.get("x") or 0)
+            py = int(pos.get("y") or 0)
+        except (TypeError, ValueError):
+            px = py = 0
+        pos_str = f"，位置: ({px}, {py})"
+        try:
+            sw = int(size.get("w") or 0)
+            sh = int(size.get("h") or 0)
+        except (TypeError, ValueError):
+            sw = sh = 0
+        if sw or sh:
+            pos_str += f"，尺寸: {sw}×{sh}"
         up_str = ""
         ups = upstream_of.get(str(node.get("id"))) or []
         if ups and node.get("type") == "workflow":
@@ -505,7 +547,7 @@ def _canvas_context(canvas_id=None, detailed=True):
                 marks.append(f"「{up_title}」{'有产物' if up_media else '未运行'}")
             up_str = "，上游: " + "、".join(marks)
         lines.append(
-            f"- 「{title}」（类型: {node.get('type', '?')}{detail}{media_str}{up_str}{param_str}）"
+            f"- 「{title}」（类型: {node.get('type', '?')}{detail}{media_str}{up_str}{pos_str}{param_str}）"
         )
     edges = data.get("edges") or []
     if edges:

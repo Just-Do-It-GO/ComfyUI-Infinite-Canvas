@@ -28,6 +28,11 @@ const TOOL_LABELS = {
   generate: "生成内容",
   load_skill: "读取技能",
   show_asset: "展示素材",
+  canvas_ops: "画布操作",
+  tidy_canvas: "整理画布",
+  rename_node: "重命名节点",
+  stop_node: "停止节点",
+  ask_user: "向你确认",
 };
 
 // view_asset 的实际动作跟着文件类型走：图片是看图，视频是抽帧，文本是读正文。
@@ -144,6 +149,14 @@ export function stepSummary(name, args) {
   }
   if (name === "generate") {
     return opts.workflow ? `${base} · ${opts.workflow}` : base;
+  }
+  if (name === "rename_node") {
+    return opts.newTitle ? `${base} · ${opts.nodeTitle} → ${opts.newTitle}` : base;
+  }
+  if (name === "tidy_canvas") {
+    // 默认会带上 layout 参数，对用户没意义；说清楚「按什么排」就够了
+    const mode = opts.layout === "chain" ? "按链" : "按区域";
+    return opts.dry_run ? `${base} · ${mode}（演练）` : `${base} · ${mode}`;
   }
   if (name === "load_skill") {
     // 读的是哪个技能的哪个文件：file 缺省就是 SKILL.md

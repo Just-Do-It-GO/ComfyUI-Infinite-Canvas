@@ -233,6 +233,114 @@ TOOL_SPECS = [
     {
         "type": "function",
         "function": {
+            "name": "rename_node",
+            "description": (
+                "给画布上的节点改名（只改显示名，不动节点里的文件和参数）。\n"
+                "什么时候用：\n"
+                "  · 节点标题是素材文件名（ComfyUI_Krea2_00001_.png / A_guideVideo.mp4），"
+                "看不出是什么，先改成「人物图1」「视频1」这类\n"
+                "  · 建完一批节点后统一编号，方便用户指认\n"
+                "  · 用户直接说「把 X 改名叫 Y」\n"
+                "改名之后 tidy_canvas 能按标题把它们分到对应的区里。\n"
+                "用户没要求时不要乱改名——标题是他自己的标识。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nodeTitle": {
+                        "type": "string",
+                        "description": "当前节点名（精确匹配；拿不准先 inspect）",
+                    },
+                    "newTitle": {
+                        "type": "string",
+                        "description": "新名字。短一点，能一眼看出是什么（「人物图1」「视频3」）",
+                    },
+                },
+                "required": ["nodeTitle", "newTitle"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tidy_canvas",
+            "description": (
+                "把画布上的节点按区域重新摆整齐：人物、四视图、场景分开列，"
+                "视频按「一条链一排」排下去，链与链之间留出间隔。\n"
+                "**什么时候该调**——建完一整套节点之后自动调一次：\n"
+                "  · 一次建了 5 个以上节点、或者有链式结构（多段视频串续写）\n"
+                "  · 用户说「整理一下 / 摆整齐 / 太乱了 / 排一下」\n"
+                "**别调的情况**：只加了一两个节点（原地摆着就好，挪了反而乱）。\n"
+                "分区按节点标题认：标题里带「人物/角色」的归人物区，带「四视图」的归四视图区，"
+                "带「场景」的归场景区，带「视频/片段」的归视频区；认不出来的放最后。\n"
+                "尺寸按节点绑定工作流的「宽高比」字段推算——9:16 的节点会比 16:9 高很多，"
+                "这样排出来不会互相遮挡。\n"
+                "整次整理只算一步撤销，用户按一次 Ctrl+Z 就能全部回到原位。\n"
+                "**排布一律用它，不要用 canvas_ops 的 move 手动摆**：\n"
+                "  · move 要的是画布绝对坐标，你不知道节点在哪就会从 (0,0) 开始编，"
+                "   结果把节点从原位置拽到画布原点，用户看到整片内容消失\n"
+                "  · tidy_canvas 自己会以「这批节点现在的位置」为基准排，不会搬走它们\n"
+                "  · 用户说「排一行」→ layout=row；「排一列」→ layout=column；"
+                "「排两排」→ columns={区名: 2} 或 columns=2；「整理一下」→ 不传，用默认 lanes"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "layout": {
+                        "type": "string",
+                        "enum": ["lanes", "chain", "row", "column", "auto"],
+                        "description": (
+                            "lanes：按人物 / 四视图 / 场景 / 视频分区，数据流从左往右（默认，推荐）；"
+                            "chain：只把同一条链上的节点排成一行，不分类型；"
+                            "row：所有节点横排成一条直线，不分区也不折行；"
+                            "column：所有节点竖排成一列；"
+                            "auto：节点多且有明显链式结构时按 lanes，否则只按链排。"
+                            "用户说「横过来排 / 排成一条线」用 row，「竖着排」用 column"
+                        ),
+                    },
+                    "columns": {
+                        "type": "object",
+                        "description": (
+                            "指定每个区一行放几个，不填就按可用宽度自动算。"
+                            "键是区名（人物 / 四视图 / 场景 / 图片 / 视频素材 / 视频），值是列数。"
+                            "用户说「图片排两排」→ {\"图片\": 2}；"
+                            "「全部 3 列」→ 用一个数字代替对象也可以。"
+                        ),
+                        "additionalProperties": {"type": "integer"},
+                    },
+                    "zones": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "只整理这几个区，其他区的节点原地不动。"
+                            "用户说「把图片排一下、视频先别动」时传 [\"图片\"]；"
+                            "不填就是整张画布一起排"
+                        ),
+                    },
+                    "gap": {
+                        "type": "integer",
+                        "description": "节点之间的间距（像素），默认 72。用户嫌挤或嫌散时调这个",
+                    },
+                    "scope": {
+                        "type": "string",
+                        "enum": ["viewport", "all"],
+                        "description": (
+                            "整理范围。viewport（默认）：只整理当前视窗附近的节点，"
+                            "画布上别处的不动——上百个节点的画布全量重排既慢又不符合用户预期；"
+                            "all：整张画布一起整理，只在用户明确说「整个画布都整理一下」时用"
+                        ),
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "description": "只算不挪：返回打算怎么排，不动画布。排障时用，平时别传",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "stop_node",
             "description": (
                 "停止节点：中断正在跑的、把它从 ComfyUI 队列里撤掉、取消还在等上游的。\n"
@@ -393,8 +501,11 @@ TOOL_SPECS = [
                                 "op": {
                                     "type": "string",
                                     "enum": ["node", "edge", "param", "prompts", "prompt",
-                                             "copy", "remove_edge", "remove_node"],
-                                    "description": "操作类型",
+                                             "copy", "remove_edge", "remove_node", "move"],
+                                    "description": (
+                                        "操作类型。move = 把单个节点挪到指定位置，"
+                                        "用来微调或按用户说的顺序摆（整理整张画布用 tidy_canvas）"
+                                    ),
                                 },
                                 "id": {
                                     "type": "string",
@@ -433,6 +544,33 @@ TOOL_SPECS = [
                                 "titleFrom": {
                                     "type": "string",
                                     "description": "copy 操作：复制后的节点名；不填则在原名后加「-副本」",
+                                },
+                                "x": {
+                                    "type": "number",
+                                    "description": (
+                                        "move 操作：目标位置的 x（画布绝对坐标）。"
+                                        "**不知道节点当前在哪就先用 inspect 看「位置」**，"
+                                        "在它基础上加减——从 (0,0) 开始铺会把节点从原来的地方"
+                                        "拽到画布原点，用户看到的就是整片内容消失。"
+                                        "**要整体排开请用 tidy_canvas，不要拿一堆 move 手排**"
+                                    ),
+                                },
+                                "y": {
+                                    "type": "number",
+                                    "description": "move 操作：目标位置的 y（画布绝对坐标）",
+                                },
+                                "dx": {
+                                    "type": "number",
+                                    "description": (
+                                        "move 操作：**相对当前位置的横向偏移**。"
+                                        "填了 dx/dy 就不用填 x/y——"
+                                        "「往右挪 500」传 dx=500 即可，不用先查绝对坐标。"
+                                        "往右为正、往左为负"
+                                    ),
+                                },
+                                "dy": {
+                                    "type": "number",
+                                    "description": "move 操作：相对当前位置的纵向偏移。往下为正、往上为负",
                                 },
                                 "titleFromSuffix": {
                                     "type": "string",
@@ -723,6 +861,8 @@ WRITE_TOOLS = {
     "place_asset",
     "remember_instruction",
     "canvas_ops",
+    "tidy_canvas",
+    "rename_node",
 }
 
 # 低风险写操作：等价于手动点一下，而且每个操作都进了撤销栈（Ctrl+Z 能退），
@@ -741,6 +881,10 @@ AUTO_TOOLS = {
     "run_node",
     # 停止只是让任务别跑了，不进撤销栈、也不丢数据
     "stop_node",
+    # 整理画布只挪位置，进一条撤销记录，整次一起退
+    "tidy_canvas",
+    # 改名只是换个显示名，不丢数据，进撤销栈
+    "rename_node",
 }
 # 仍然要用户点头的只有删节点：容易删错，且删完不易发现
 
