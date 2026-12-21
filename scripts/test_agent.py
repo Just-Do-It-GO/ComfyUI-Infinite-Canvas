@@ -1000,6 +1000,29 @@ class AgentToolTests(unittest.TestCase):
         self.assertEqual(gen._clamp_timeout(99999), 1800)
         self.assertEqual(gen._clamp_timeout(1), 30)
 
+    def test_trace_keeps_result_summary(self):
+        """工具执行结果的摘要要能穿过落盘往返。
+
+        以前完全不留返回内容，刷新后卡片只剩一个工具名、结果栏空的——
+        用户看到一排空卡片，不知道刚才到底做成没做成。
+        摘要很短（几十字），存下来不是负担；完整明细仍然不存。
+        """
+        cleaned = route_sessions._clean_trace(
+            [
+                {"name": "canvas_ops", "state": "done",
+                 "message": "已建 9 个节点、12 条连线。续写开关已自动打开。"},
+                # 超长的要截断，别让一条返回把会话撑爆
+                {"name": "x", "state": "done", "message": "很" * 500},
+                # 空 / 脏值不落
+                {"name": "y", "state": "done", "message": ""},
+                {"name": "z", "state": "done", "message": None},
+            ]
+        )
+        self.assertIn("9 个节点", cleaned[0]["message"])
+        self.assertEqual(len(cleaned[1]["message"]), 200)
+        self.assertNotIn("message", cleaned[2])
+        self.assertNotIn("message", cleaned[3])
+
     def test_trace_keeps_prompt_id(self):
         """生成任务的 id 要穿过轨迹清洗。
 

@@ -250,6 +250,14 @@ def _clean_trace(trace):
                 row["args"] = kept
         if step.get("error"):
             row["error"] = str(step.get("error"))[:200]
+        # 执行结果的一句话摘要（「已建 9 个节点、12 条连线」）。
+        # 以前不存，刷新后卡片只剩工具名、结果栏是空的——用户看到一排空卡片，
+        # 不知道刚才到底做成没做成。摘要本身很短（几十字），存下来不是负担；
+        # 完整明细（detail）仍然不存：长、只给模型核对结构用，
+        # 而且下一轮会用 _trace_note 压成一句话回填给模型
+        message = str(step.get("message") or "").strip()[:200]
+        if message:
+            row["message"] = message
         # 生成任务的 id：刷新 / 断网后这一轮拿不到结果，下次打开会话要拿它
         # 去 /prompts/{id} 把产物捞回来。只认 ComfyUI 的 id 形态，别把脏数据存进去
         prompt_id = str(step.get("promptId") or "").strip()[:64]

@@ -97,6 +97,11 @@ export function traceFromProcess(process) {
       ...(item.promptId ? { promptId: item.promptId } : {}),
       // 提交时的参数明细：断线补回的产物也要能点开「明细」核对提示词 / 种子
       ...(item.detail ? { detail: item.detail } : {}),
+      // 执行结果的一句话摘要：不存的话刷新后卡片只剩工具名、结果栏空空，
+      // 用户不知道刚才到底做成没做成。完整返回内容（detail 那种）仍然不存
+      ...(item.result && item.result.message
+        ? { message: String(item.result.message).slice(0, 200) }
+        : {}),
     }));
 }
 
@@ -123,6 +128,8 @@ export function processFromTrace(trace) {
       promptId: step.promptId || "",
       // 明细跟着回来：补产物时拿它建结果卡，否则「明细」按钮整块消失
       detail: step.detail || null,
+      // 结果摘要：刷新后卡片要能显示「已建 9 个节点」，否则只剩一个空的结果栏
+      result: step.message ? { ok: true, message: step.message } : null,
       text: "",
     }));
 }
