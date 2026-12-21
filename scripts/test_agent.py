@@ -502,6 +502,39 @@ class AgentToolTests(unittest.TestCase):
         self.assertNotIn("run", enum)
         self.assertNotIn("wait", enum)
 
+    def test_generate_reports_timeout_as_still_running(self):
+        """超时 ≠ 失败：任务还在队列里跑，必须这么说，否则模型会再提交一份。
+
+        真实案例：跑一首歌时参数没填对，模型等到超时、看到「失败」，
+        又提交了一次 —— 两份任务同时跑、产物互相覆盖。
+        """
+        src = open(os.path.join(ROOT, "core/agent/tools/generate.py"), encoding="utf-8").read()
+        # 超时分支要明确说「没失败、还在跑」
+        self.assertIn("任务没有失败", src)
+        self.assertIn("不要重新提交", src)
+        self.assertIn('"stillRunning": True', src)
+        # 同一轮里已有任务在跑时直接拒绝
+        self.assertIn('turn.get("prompt_id")', src)
+        self.assertIn("这一轮已经有一份生成任务在跑了", src)
+
+    def test_prompt_id_survives_timeout(self):
+        """超时后 prompt_id 要留着——用户点「中断」得靠它找到那个还在跑的任务。
+
+        以前 finally 里无条件清空，超时的任务就成了孤儿：
+        中断定位不到、也拦不住重复提交。
+        """
+        src = open(os.path.join(ROOT, "core/agent/tools/generate.py"), encoding="utf-8").read()
+        self.assertIn("still_running = (", src)
+        self.assertIn("if turn is not None and not still_running:", src)
+        # 跑完 / 出错 / 中断都要清掉（这些情况下任务确实结束了）
+        for state in ("done", "error", "cancelled"):
+            self.assertIn(f'"{state}"', src)
+        # result 必须先初始化，否则异常路径下读它会 NameError
+        self.assertIn("result = None", src)
+        init_at = src.index("result = None")
+        use_at = src.index("still_running = (")
+        self.assertLess(init_at, use_at)
+
     def test_run_node_refuses_duplicate_submit(self):
         """已经在跑的节点，run_node 必须先拦下来，并告诉模型「想重跑就先停」。
 

@@ -409,6 +409,21 @@ async def exec_generate(
     from ...media import _apply_media_params, _apply_params
     from ...workflows import _clean_fields, _load_fields, _read_workflow, _resolve_workflow
 
+    # 同一轮里已经有一份任务在跑：再提交就是两份同时跑、产物互相覆盖。
+    # 典型场景：第一次参数没填对，模型发现后又提交了一次（真实案例：跑歌）。
+    # 这里不替它决定「要不要放弃旧的」，但必须让它知道——
+    # 想重做就先跟用户确认，别默默再排一份
+    if turn is not None and turn.get("prompt_id"):
+        return False, {
+            "error": (
+                f"这一轮已经有一份生成任务在跑了（prompt_id: {turn.get('prompt_id')}），"
+                "现在再提交会变成两份任务同时跑、产物互相覆盖。"
+                "先告诉用户上一次的结果/问题，等他确认要不要重跑；"
+                "不要自己再提交一遍。"
+            ),
+            "stillRunning": True,
+        }
+
     name = str(args.get("workflow") or "").strip()
     if not name:
         # 用户交代过「以后跑图默认用 XX 工作流」时，以设置里的当前值为准，
@@ -566,6 +581,8 @@ async def exec_generate(
             row["value"] = inputs[row["key"]]
 
     progress_task = None
+    # 明确初始化：finally 里要读它判断「是不是真跑完了」，异常路径下不能是未定义
+    result = None
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(f"{origin}/prompt", json={"prompt": workflow}) as response:
@@ -609,7 +626,21 @@ async def exec_generate(
                 if progress_task is not None:
                     progress_task.cancel()
                     await asyncio.gather(progress_task, return_exceptions=True)
-                if turn is not None:
+                # 只有「任务确实还活着」时才保留 prompt_id，其余一律清空：
+                #   done     —— 跑完了，没有在跑的任务
+                #   error    —— 上游报错，任务已结束
+                #   cancelled—— 用户中断，任务已停
+                #   None / 其他 / 异常 —— 拿不到状态，按结束处理（宁可下次能提交）
+                # 只有超时（status 既不是 done 也不是 error/cancelled）要留着：
+                # 那时任务还在 ComfyUI 队列里跑，前端「中断」得靠这个 id 找到它，
+                # 下次提交也要据此拦住「还有一份在跑」。
+                # 以前无条件清空，超时后任务就成了孤儿——拦不住重复提交，
+                # 用户点中断也定位不到
+                still_running = (
+                    result is not None
+                    and result.get("status") not in ("done", "error", "cancelled")
+                )
+                if turn is not None and not still_running:
                     turn["prompt_id"] = ""
                     turn["prompt_detail"] = None
     except aiohttp.ClientError as exc:
@@ -625,7 +656,21 @@ async def exec_generate(
     if result.get("status") == "error":
         return False, {"error": result.get("error") or "执行失败"}
     if result.get("status") != "done":
-        return False, {"error": "等待超时，任务可能还在队列里跑，过一会儿可以再问我结果"}
+        # 超时 ≠ 失败：任务还在 ComfyUI 队列里跑（prompt_id 照样返回给前端了）。
+        # 文案必须把这点说死，否则模型看到「失败」就再提交一份，
+        # 两份任务同时跑、产物互相覆盖（真实案例：跑歌时参数没填对，超时后
+        # 模型又提交了一次，用户看到两份任务）。
+        return False, {
+            "error": (
+                "等待超时了，但**任务没有失败，它还在 ComfyUI 队列里跑**"
+                f"（prompt_id: {prompt_id}）。不要重新提交——再提交会变成两份任务同时跑。"
+                "可以告诉用户「还在跑，跑完我来拿」，过一会儿用 show_asset 或 inspect"
+                "（targets 选 assets）看这次的新产物。"
+                "如果确实要放弃这一份，先和用户确认，不要自己再跑一遍。"
+            ),
+            "stillRunning": True,
+            "promptId": str(prompt_id),
+        }
 
     images = _collect_outputs(result.get("outputs"))
     texts = _collect_texts(result.get("outputs"))
