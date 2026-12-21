@@ -502,6 +502,30 @@ class AgentToolTests(unittest.TestCase):
         self.assertNotIn("run", enum)
         self.assertNotIn("wait", enum)
 
+    def test_canvas_ops_summary_is_short(self):
+        """canvas_ops 的 message 只给摘要，明细走 detail。
+
+        以前把「每个节点几个上游 / 参数 key / 各种警告」全塞进 message，
+        建 9 个节点的结构能刷出十几行，对话里全是撑开的卡片。
+        用户只想看「建了几个节点、几条线」；明细留给模型——
+        整个 result 会被 json 序列化发给模型，前端只显示 message。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        start = src.index('case "canvas_ops"')
+        end = src.index('case "disconnect_nodes"')
+        block = src[start:end]
+        # 摘要和明细两个字段都要有
+        self.assertIn("const summary =", block)
+        self.assertIn("const detail =", block)
+        self.assertIn("message: summary", block)
+        self.assertIn("detail,", block)
+        # 摘要里不该再出现每节点一行的 report
+        summary_part = block[block.index("const summary ="):block.index("const detail =")]
+        self.assertIn("个节点", summary_part)
+        self.assertNotIn("report", summary_part, "摘要里不该拼每节点明细")
+        # 有问题时摘要要给 warning，否则用户以为一切正常
+        self.assertIn("warning:", block)
+
     def test_generate_reports_timeout_as_still_running(self):
         """超时 ≠ 失败：任务还在队列里跑，必须这么说，否则模型会再提交一份。
 

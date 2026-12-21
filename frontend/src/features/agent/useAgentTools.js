@@ -1093,27 +1093,44 @@ async function executeTool(name, args) {
           "\n请只补这几条：用 canvas_ops 再提交需要修正的操作，不要推翻已经建好的部分，"
           + "也不要退回 add_node 手工一个个建。"
         : "";
+      // 建了几个节点、几条线：用户只想知道这个。
+      // 明细（每个节点的上游数 / 参数 / 各种警告）放 detail 里给模型看——
+      // 整个 result 会被 json 序列化发给模型，前端卡片只显示 message。
+      // 以前把这些全塞进 message，一个 9 节点的结构能刷出十几行，
+      // 对话里全是被撑开的卡片
+      const edgeCount = allEdges.length;
+      const summary =
+        `已建 ${made.length} 个节点` + (edgeCount ? `、${edgeCount} 条连线` : "") + "。"
+        + (autoSwitched.length ? "续写开关已自动打开。" : "");
+
+      const detail =
+        `已执行 ${okCount}/${ops.length} 个操作，新建 ${made.length} 个节点：\n` +
+        (report.length ? report.join("\n") : "（没有新建节点）") +
+        asyncNote +
+        problemNote +
+        (autoSwitched.length
+          ? "\n✓ 已自动打开续写开关：" + autoSwitched.join("；")
+          : "") +
+        (switchMissed.length
+          ? "\n⚠️ 这几条连线本该是续写，但没找到可打开的开关：\n"
+            + switchMissed.map((w) => `  · ${w}`).join("\n")
+            + "\n如果用户要的是续写，需要告诉用户这个工作流没有续写开关；"
+            + "如果不是续写（两条独立链并列），忽略这条提醒。"
+          : "") +
+        verifyNote +
+        unrunNote +
+        (mergeWarnings.length
+          ? "\n⚠️ 结构提醒：\n" + mergeWarnings.map((w) => `  · ${w}`).join("\n")
+          : "");
+
       return {
         ok: true,
-        message:
-          `已执行 ${okCount}/${ops.length} 个操作，新建 ${made.length} 个节点：\n` +
-          (report.length ? report.join("\n") : "（没有新建节点）") +
-          asyncNote +
-          problemNote +
-          (autoSwitched.length
-            ? "\n✓ 已自动打开续写开关：" + autoSwitched.join("；")
-            : "") +
-          (switchMissed.length
-            ? "\n⚠️ 这几条连线本该是续写，但没找到可打开的开关：\n"
-              + switchMissed.map((w) => `  · ${w}`).join("\n")
-              + "\n如果用户要的是续写，需要告诉用户这个工作流没有续写开关；"
-              + "如果不是续写（两条独立链并列），忽略这条提醒。"
-            : "") +
-          verifyNote +
-          unrunNote +
-          (mergeWarnings.length
-            ? "\n⚠️ 结构提醒：\n" + mergeWarnings.map((w) => `  · ${w}`).join("\n")
-            : ""),
+        message: summary,
+        detail,
+        // 有问题时摘要也要提一句，否则用户看到「已建 9 个节点」以为一切正常
+        ...(problems.length || verifyGaps.length
+          ? { warning: `有 ${problems.length + verifyGaps.length} 处没做成，详见 detail` }
+          : {}),
       };
     }
     case "disconnect_nodes": {

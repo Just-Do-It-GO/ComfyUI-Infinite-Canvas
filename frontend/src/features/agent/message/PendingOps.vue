@@ -30,6 +30,9 @@
         <span v-if="op.state === 'running'" class="ap-op-state">执行中…</span>
         <span v-else-if="op.state === 'done'" class="ap-op-state" :class="{ 'is-error': op.result && op.result.error }">
           {{ op.result && op.result.message ? op.result.message : "已完成" }}
+          <!-- warning 是摘要里要提醒用户的那一句（比如「有 2 处没做成」）；
+               detail 只回给模型看，卡片里不显示 -->
+          <span v-if="op.result && op.result.warning" class="ap-op-warn">⚠️ {{ op.result.warning }}</span>
         </span>
         <span v-else-if="op.state === 'dismissed'" class="ap-op-state">已忽略</span>
       </div>
