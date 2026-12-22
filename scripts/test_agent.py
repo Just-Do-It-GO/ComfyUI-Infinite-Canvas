@@ -612,6 +612,58 @@ class AgentToolTests(unittest.TestCase):
         # 失败后不能让模型建议删节点：节点是好的，补挂素材就行
         self.assertIn("节点是好的，不用删", src)
 
+    def test_tidy_scope_all_requires_explicit_intent(self):
+        """scope=all 不能由模型自己拍脑袋用。
+
+        真实翻车（2026-12-22）：用户只说「整理一下画布」，模型传了
+        scope=all，把 24 个节点全量重排——包括用户没在看、刚手动摆好的部分。
+        它还在回复里说「全画布 24 个节点已重新排布」，用户看不出哪里被动了。
+
+        两道防线：
+        1. 工具描述里写死「必须是用户原话有范围词才能用，否则先 ask_user 问一句」
+        2. 运行时兜底：节点多于一屏放得下时，即使传了 all 也退回 viewport 并说明
+        """
+        spec = next(x for x in specs_mod.TOOL_SPECS if x["function"]["name"] == "tidy_canvas")
+        desc = spec["function"]["parameters"]["properties"]["scope"]["description"]
+        self.assertIn("整张", desc)
+        self.assertIn("ask_user", desc, "要写明拿不准时先问用户")
+        self.assertIn("一律用 viewport", desc)
+
+        # 现在改成「必须显式确认」：不带 confirmed 的 all 一律退回 viewport。
+        # 阈值挡不住事故——用户画布上 A/B/C 三坨隔着老远，24 个节点全量重排后
+        # C 区整片飞到 A 区，而且越整理越远（包围盒基准每次被最左那坨拽过去）
+        self.assertIn("confirmed", spec["function"]["parameters"]["properties"])
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("asBool(args.confirmed)", src, "all 必须带 confirmed 才生效")
+        self.assertIn("scopeAll = false", src)
+        self.assertIn("confirmed=true", src)
+
+        # 视窗附近节点的选取不能外扩太远：半屏会把隔壁那坨也勾进来
+        self.assertNotIn("area.width * 0.5;", src)
+
+    def test_boolean_params_accept_strings(self):
+        """布尔参数要能吃字符串。
+
+        真实 trace 里看到 tidy_canvas 的 dry_run 传成 "true"（字符串）。
+        用 if (args.x) 判断的话 "false" 是非空字符串、恒为真——
+        「演练一下」会变成真执行；stop_node 的「只停这一个、下游照跑」
+        会变成连坐全停。模型经常把布尔写成字符串，工具层必须兜住。
+        """
+        src = open(os.path.join(ROOT, "frontend/src/features/agent/useAgentTools.js"), encoding="utf-8").read()
+        self.assertIn("function asBool(value, fallback = false)", src)
+        # 该用 asBool 的地方不能再裸判
+        self.assertIn("asBool(args.dry_run)", src)
+        self.assertIn("asBool(args.downstream, true)", src)
+        self.assertIn("asBool(args.all)", src)
+        self.assertNotIn("args.downstream !== false", src, "字符串 \"false\" 会被判成真")
+        self.assertNotIn("if (args.dry_run)", src)
+
+        # 提问面板的两个布尔也要兜
+        sheet = open(os.path.join(ROOT, "frontend/src/features/agent/message/AskUserSheet.vue"), encoding="utf-8").read()
+        self.assertIn("asBool(args.value.allow_custom, true)", sheet)
+        self.assertIn("asBool(args.value.multiple)", sheet)
+        self.assertNotIn("args.value.allow_custom !== false", sheet)
+
     def test_place_asset_builds_text_node_for_txt(self):
         """把 .txt 放到画布上，要建成文本节点，不是素材节点。
 

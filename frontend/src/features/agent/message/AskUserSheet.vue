@@ -124,13 +124,34 @@ const summary = computed(() => {
   return parts.join(" · ");
 });
 
+// 默认 true：只有明确传 false 才关掉自定义输入。
+// 模型常把布尔写成字符串（"false"），直接 !== false 会让它恒为真、关不掉——
+// 这里按字符串内容判断，和工具层的 asBool 同一套规则
+const asBool = (value, fallback = false) => {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  const text = String(value).trim().toLowerCase();
+  if (!text) return fallback;
+  return !["false", "0", "no", "off", "null", "undefined"].includes(text);
+};
+
 // 弹窗数据在 op.ask 上，不是 op.args——args 是工具的真实参数（比如删除的 nodeTitle），
 // 答完还要拿它去执行工具，不能被弹窗字段覆盖
 const args = computed(() => props.op?.ask || props.op?.args || {});
-const options = computed(() => (Array.isArray(args.value.options) ? args.value.options : []));
-const multiple = computed(() => !!args.value.multiple);
-// 后端默认 true：只有明确传 false 才关掉自定义输入
-const allowCustom = computed(() => args.value.allow_custom !== false);
+// options 在 schema 里是必填，但模型实测会漏（2026-12-22 出现过只给 question 的调用）。
+// 漏了的时候面板就只剩一个输入框，用户看不懂在问什么——至少给「就这样 / 算了」两个兜底，
+// 保证任何情况下都能作答
+const options = computed(() => {
+  const raw = Array.isArray(args.value.options) ? args.value.options.filter(Boolean) : [];
+  if (raw.length) return raw;
+  if (!args.value.question) return raw;
+  return [
+    { label: "就这样", value: "yes", description: "按你的判断继续" },
+    { label: "算了", value: "no", description: "先不做" },
+  ];
+});
+const multiple = computed(() => asBool(args.value.multiple));
+const allowCustom = computed(() => asBool(args.value.allow_custom, true));
 // 只有「做 / 不做」两种结局的题（删除确认）：底部按钮叫「取消」更直白
 const binary = computed(() => options.value.length === 1 && !allowCustom.value);
 const title = computed(() => String(args.value?.title || args.value?.kicker || "请确认"));

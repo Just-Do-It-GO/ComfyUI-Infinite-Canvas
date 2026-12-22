@@ -90,13 +90,16 @@ console.log("\n=== 链识别 ===");
   check("第一条是 a→b→c", JSON.stringify(chains.find((c) => c.includes("a"))) === JSON.stringify(["a", "b", "c"]));
 }
 {
-  // 分叉不该硬串成一排：a→b 和 a→c
+  // 分叉：a→b 和 a→c 是同一块结构，合并成一条链从左往右铺。
+  // 以前这里断开成三条独立的链，上下摞三层撑出 1700px 高
+  //（2026-12-22 实测：比不整理还散），改成并查集合并连通块
   const nodes = ["a", "b", "c"].map((id) => ({ id }));
   const edges = [{ source: "a", target: "b" }, { source: "a", target: "c" }];
   const chains = findChains(nodes, edges);
   const flat = chains.flat();
   check("分叉时三个节点都在", new Set(flat).size === 3, JSON.stringify(chains));
-  check("没有把分叉串成一条链", !chains.some((c) => c.length === 3), JSON.stringify(chains));
+  check("分叉合并成一块，不拆成多条链", chains.length === 1, JSON.stringify(chains));
+  check("分叉块从链头开始（a 在最前）", chains[0][0] === "a", JSON.stringify(chains));
 }
 
 console.log("\n=== 整盘布局：零重叠 ===");

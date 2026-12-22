@@ -76,7 +76,19 @@ function compactArgs(args) {
   if (!args || typeof args !== "object") return undefined;
   const out = {};
   for (const [key, value] of Object.entries(args).slice(0, 8)) {
-    if (value && typeof value === "object") continue;
+    // 结构化参数（canvas_ops 的 ops、generate 的 params）以前直接丢掉，
+    // 结果排障时看不到模型到底提交了什么坐标 / 操作——后端虽然写了压缩存储的逻辑，
+    // 但数据在落盘之前就没了，永远走不到那儿。
+    // 2026-12-22 实测：canvas_ops 的 args 全是 {}，没法确认 move 用的是绝对坐标还是偏移。
+    if (value && typeof value === "object") {
+      try {
+        const packed = JSON.stringify(value);
+        out[key] = packed.length > 800 ? `${packed.slice(0, 800)}…` : packed;
+      } catch {
+        /* 存不下就跳过，别让一条参数把整次保存搞挂 */
+      }
+      continue;
+    }
     out[key] = String(value ?? "").slice(0, 100);
   }
   return Object.keys(out).length ? out : undefined;

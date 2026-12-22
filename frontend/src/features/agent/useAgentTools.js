@@ -9,7 +9,7 @@ import { toast } from "../../shared/useToast.js";
 import { fetchAssets } from "../library/api.js";
 import { loadWorkflowFields } from "../../shared/useWorkflowFields.js";
 import {
-  parseAspect, planCreationSlots, planLayout, sizeForAspect, zoneOf, zoneOfContent,
+  parseAspect, planCreationSlots, planLayout, sizeForAspect, zoneOf, zoneOfContent, zoneOfNode,
 } from "../canvas/graph/tidyLayout.js";
 import { fetchAgentConfig, reportToolResult, saveAgentConfig, stopAgent } from "./api.js";
 
@@ -17,6 +17,19 @@ export function useAgentTools() {
   const graph = inject("canvasGraph");
 
 // 名字匹配用的归一化：去掉所有空白和零宽字符，再忽略大小写。
+// 布尔参数：模型经常把 true / false 写成字符串（trace 里实测到 dry_run: "true"）。
+// 直接用 if (args.x) 判断的话，"false" 是非空字符串、恒为真——
+// 「演练一下」变成真执行、「只停一个、下游照跑」变成连坐全停。
+// 字符串只在明确是 "false" / "0" / "no" / "" 时才算假。
+function asBool(value, fallback = false) {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  const text = String(value).trim().toLowerCase();
+  if (!text) return fallback;
+  return !["false", "0", "no", "off", "null", "undefined"].includes(text);
+}
+
 // 清单里看着一模一样的「节点1」，实际可能带了个不可见字符或行尾空格，
 // 严格相等就会「列表里有、按名字却找不到」
 const INVISIBLE_RE = /[\s\u200b-\u200f\u2028\u2029\ufeff]/g;
@@ -702,7 +715,7 @@ async function executeTool(name, args) {
     case "stop_node": {
       const node = findNodeByTitle(args.nodeTitle);
       if (!node) throw nodeNotFound(args.nodeTitle);
-      const withDownstream = args.downstream !== false;
+      const withDownstream = asBool(args.downstream, true);
 
       // 「在跑」的三种状态：scheduling（刚排上、还没提交）、waiting（等上游）、
       // queued / running（已提交给 ComfyUI）。只有后面这些才需要动
@@ -779,7 +792,7 @@ async function executeTool(name, args) {
       // 按区摆整齐：人物 / 四视图 / 场景各占一块，视频一条链一排。
       // 尺寸先按工作流的「宽高比」字段推算——9:16 的节点跑完会比 16:9 高三倍，
       // 按默认尺寸摆的话，素材一落定就会压住下面那排。
-      const LAYOUTS = ["lanes", "chain", "row", "column"];
+      const LAYOUTS = ["lanes", "chain", "row", "column", "zones"];
       const layoutMode = LAYOUTS.includes(args.layout) ? args.layout : "auto";
       // 用户可调的排法参数：指定列数 / 间距 / 只排某几个区。不填就走自动算
       let wantColumns = null;
@@ -800,8 +813,27 @@ async function executeTool(name, args) {
         : null;
       // 整理范围：默认只动视窗附近的节点。上千节点的画布全量重排既慢，
       // 也不是用户想要的——他说「整理一下」指的是眼前这一片
-      const scopeAll = String(args.scope || "viewport") === "all";
+      const dryRun = asBool(args.dry_run);
       const everyNode = (graph.nodes?.value || []).filter((n) => n && n.data);
+      // all 不是「模型想用就能用」：它常把用户随口说的「整理一下画布」理解成整张，
+      // 结果把没在看的地方也翻一遍，用户手动摆好的结构被冲掉、还很难看出改了啥
+      //（2026-12-22 真实反馈：只说「整理一下画布」，模型传了 scope=all 整理 24 个节点）。
+      // 工具描述里写了要先问用户，但描述管不住；这里再兜一层——
+      // 没走 dry_run 却要全量、而且节点超过一屏放得下的量时，退回 viewport 并说明原因
+      // all 不做「节点多就降级」的阈值判断——阈值只能挡住一部分，24 个节点一样能
+      // 酿成事故（用户说的 A/B/C 三坨隔着老远，全量重排后 C 区整片飞到 A 区去，
+      // 而且越整理越远，因为包围盒基准每次都被最左边那坨拽过去）。
+      // 改成「必须显式确认」：只有模型在用户明确表态之后才带 confirmed: true。
+      // 没带就一律退回 viewport，并在结果里告诉它下一步该怎么做
+      let scopeAll = String(args.scope || "viewport") === "all";
+      let scopeNote = "";
+      if (scopeAll && !asBool(args.confirmed)) {
+        scopeAll = false;
+        scopeNote =
+          `这次只整理了视窗附近的一批（画布共 ${everyNode.length} 个节点）。`
+          + "要整张画布一起排，先让用户确认「要整理全部吗」，得到肯定答复后"
+          + "再调 scope=all 并带上 confirmed=true。";
+      }
       let list = everyNode;
       if (!scopeAll) {
         let area = null;
@@ -811,22 +843,47 @@ async function executeTool(name, args) {
           area = null;
         }
         if (area && area.width > 0) {
-          // 外扩半个视窗，边界上的节点也算进来
-          const padX = area.width * 0.5;
-          const padY = area.height * 0.5;
+          // 只外扩一小圈（12%，且不少于 120px）：够把压在视窗边上的节点算进来，
+          // 又不会够到隔着老远的另一坨。
+          //
+          // 以前是半屏，问题很大：画布上 A / B / C 三坨相隔很远，用户滚到 C 说「整理」，
+          // 半屏外扩把 A 那坨也选进来了；而整块定位基准取自「选中节点的包围盒左上角」，
+          // A 在最左上 → 整块排版贴着 A，C 的节点当场飞到 A 区去。
+          // 而且越整理越离谱：排完位置变了，下次选中的范围又不一样
+          //（2026-12-21 用户实测：连点两三次整理，C 区节点全跑到 A 区）
+          const padX = Math.max(120, area.width * 0.12);
+          const padY = Math.max(120, area.height * 0.12);
+          // 用户把视图缩得很小时，visibleRect 换算出来的画布范围会非常大
+          // （zoom 0.36 时一屏就是 3900×2300），一勾就是十几二十个节点，
+          // 而用户以为自己只框到了眼前那四五个——整理完自然觉得「节点跑到别处去了」
+          //（2026-12-22 实测：zoom 0.358，视窗覆盖 3900×2331，选中 15 个节点，
+          //  agent 却按 4~5 个汇报）。这里按「屏幕上能看清的节点数」上限收一收：
+          // 一屏最多认 3 排 × 5 列，超出的部分按离视窗中心近的优先
+          const MAX_PICK = 15;
           const left = area.left - padX;
           const top = area.top - padY;
           const right = area.left + area.width + padX;
           const bottom = area.top + area.height + padY;
-          const near = everyNode.filter((n) => {
-            // 位置一律从 Vue Flow store 读：v-model 那份可能还没同步
-            const live = graph.findNode?.(n.id) || n;
-            const x = Number(live.position?.x) || 0;
-            const y = Number(live.position?.y) || 0;
-            const w = Number(n.data?.w) || 454;
-            const h = Number(n.data?.h) || 226;
-            return x < right && left < x + w && y < bottom && top < y + h;
-          });
+          const centerX = area.left + area.width / 2;
+          const centerY = area.top + area.height / 2;
+          const near = everyNode
+            .map((n) => {
+              // 位置一律从 Vue Flow store 读：v-model 那份可能还没同步
+              const live = graph.findNode?.(n.id) || n;
+              const x = Number(live.position?.x) || 0;
+              const y = Number(live.position?.y) || 0;
+              const w = Number(n.data?.w) || 454;
+              const h = Number(n.data?.h) || 226;
+              const inside = x < right && left < x + w && y < bottom && top < y + h;
+              // 离视窗中心的距离：范围被放大时靠它挑「真正在眼前的那批」
+              const dx = x + w / 2 - centerX;
+              const dy = y + h / 2 - centerY;
+              return { node: n, inside, dist: Math.hypot(dx, dy) };
+            })
+            .filter((row) => row.inside)
+            .sort((a, b) => a.dist - b.dist)
+            .slice(0, MAX_PICK)
+            .map((row) => row.node);
           // 视窗附近一个都没有：说明用户滚到了空白处。这时候**不能退回全部**——
           // 全部节点分散在画布各处，按视窗为基准排版会把它们整批搬到视窗里，
           // 用户看到的就是「我明明在很远处操作这三个，它们却飞回上面那一坨」
@@ -870,7 +927,7 @@ async function executeTool(name, args) {
 
       const prepared = list.map((node) => {
         const size = sizeForAspect(aspectOf(node));
-        let zone = zoneOf(node.data.title);
+        let zone = zoneOfNode(node.data.title, node.data.workflow);
         // 标题是文件名时（ComfyUI_Krea2_00001_.png / A_guideVideo.mp4），
         // 中文关键词一个都命中不了。这时按节点里装的素材类型兜底分区，
         // 图片归一堆、视频归一堆，用户说「把图片节点竖排」才有得排
@@ -884,12 +941,18 @@ async function executeTool(name, args) {
             mediaKinds: [...new Set(media)],
           });
         }
+        // 带上原坐标：区内排序按「先上后下、先左后右」，保留用户摆的位置关系。
+        // 不带的话 tidyLayout 无从判断谁在谁前面，只能退回按标题字典序，
+        // 「节点1…节点10」一整理就全乱套（2026-12-22 实测）
+        const live = graph.findNode?.(node.id) || node;
         return {
           id: String(node.id),
           title: String(node.data.title || node.id),
           zone,
           width: size.width,
           height: size.height,
+          x: Number(live.position?.x) || 0,
+          y: Number(live.position?.y) || 0,
         };
       });
 
@@ -914,6 +977,14 @@ async function executeTool(name, args) {
       // 而不是当前视窗。否则用户视窗停在别处、只整理了远处的三个节点时，
       // 排版会拿「视窗」当基准，把它们拽到视窗里——看起来就是「飞到上面那一坨去了」
       //（2026-12-21 实测：在很远的地方整理三个节点，它们跳回了上方那一堆）
+      // 视窗的原始尺寸：下面 area 会被改写成「节点包围盒外扩」，平移上限要按
+      // 真正的视窗算，不能拿改写后的大范围算（那样上限跟着变大，等于没限制）
+      const viewW = area.width || 1200;
+      const viewH = area.height || 800;
+      // 视窗左上角的原始坐标：下面 area 会被改写成「节点包围盒外扩」，
+      // 定位基准必须用这个原始值，否则又会被远处的节点带偏
+      const viewLeft = Number(area.left) || 0;
+      const viewTop = Number(area.top) || 0;
       if (!scopeAll && prepared.length) {
         const xs = prepared.map((p) => {
           const node = list.find((n) => String(n.id) === p.id);
@@ -938,7 +1009,16 @@ async function executeTool(name, args) {
           zoom: area.zoom,
         };
       }
-      const usable = Math.max(600, area.width - 80);
+      // 可用宽度按**视窗**算，不按改写后的 area。
+      //
+      // area 在这之前被改写成「选中节点的包围盒外扩 25%」——节点要是原本横着散开
+      // 3000px，area.width 就成了 4000，于是 usable=3920，一行能塞 7 个，
+      // 4 个节点被并排挤成一行、整块位置全变，用户看到的就是「我选了视窗，
+      // 结果节点还是跑走了」。而且下次包围盒又不同，每次都排得不一样
+      //（2026-12-22 真实反馈，选了「窗口」仍然跑走）。
+      //
+      // 视窗宽度是稳定的直观参照：用户看得见多宽，就按多宽排
+      const usable = Math.max(600, Math.min(viewW, area.width) - 80);
 
       const edges = (graph.edges?.value || []).map((e) => ({ source: e.source, target: e.target }));
       const mode = layoutMode === "auto" ? "lanes" : layoutMode;
@@ -954,53 +1034,34 @@ async function executeTool(name, args) {
         ...(wantZones ? { zones: wantZones } : {}),
       });
 
-      // 算内容包围盒，居中到可见区（水平居中、垂直从 1/4 处开始，
-      // 让上方留出一点呼吸、下方留出滚动余量）
-      const boxes = prepared
-        .filter((item) => positions[item.id])
-        .map((item) => ({ x: positions[item.id].x, y: positions[item.id].y, w: item.width, h: item.height }));
-      if (boxes.length) {
-        const minX = Math.min(...boxes.map((b) => b.x));
-        const minY = Math.min(...boxes.map((b) => b.y));
-        const maxX = Math.max(...boxes.map((b) => b.x + b.w));
-        const maxY = Math.max(...boxes.map((b) => b.y + b.h));
-        const contentW = maxX - minX;
-        const contentH = maxY - minY;
-        // 这批节点整理前的位置：定位要「尽量别动它们」，先取原包围盒
-        // 读「整理前的位置」一定要走 findNode（Vue Flow 的实时 store）：
-        // graph.nodes（v-model 那份）要等一个 tick 才同步，拿到的可能是旧坐标，
-        // 甚至刚建好的节点根本没有 position → 全读成 0 → 整块内容被平移到原点
-        const nodeOf = (id) => graph.findNode?.(id) || list.find((n) => String(n.id) === id);
-        const before = prepared
-          .filter((item) => positions[item.id])
-          .map((item) => {
-            const node = nodeOf(item.id);
-            return node
-              ? { x: Number(node.position?.x) || 0, y: Number(node.position?.y) || 0, w: item.width, h: item.height }
-              : null;
-          })
-          .filter(Boolean);
-        // 水平：同样优先贴着这批节点原来的左边，
-        // 只有会让内容整体跑到可见区外（左边被面板挡、右边超出）时才拉回来
-        // 水平：直接用这批节点原来的左边。
-        // 以前会再把结果夹进 [area.left+40, area.right] —— 而 area 本身是
-        // 由「当前节点位置外扩 1/4 视窗」算出来的，夹一次就往左挪一次，
-        // 连续整理几次节点会一路漂走（2026-12-21 实测：三次后偏了 300px）
-        const keepLeft = before.length ? Math.min(...before.map((b) => b.x)) : minX;
-        const dx = Math.round(keepLeft) - minX;
-        // 垂直：尽量贴着这批节点原来的位置，别把它们搬到视窗别处去。
-        // 以前无条件从「可见区上方 1/5」起铺——scope=viewport 会选中视窗外围
-        // 半屏的节点，它们原本在视窗上下都有，整理完被整批拽到那个固定 y 上，
-        // 用户看到的就是「整理一下，节点全跑别的地方去了」（2026-12-21 实测）。
-        //
-        // 做法：先按节点原有包围盒的顶边对齐；如果这个位置会让内容整体跑到
-        // 视窗外面（太靠上会被标题栏挡、太靠下又看不见），才拉回可见区内。
-        // 垂直：同样直接用原来的顶边，不再夹回 area
-        const keepTop = before.length ? Math.min(...before.map((b) => b.y)) : minY;
-        const dy = Math.round(keepTop) - minY;
-        for (const id of Object.keys(positions)) {
-          positions[id] = { x: positions[id].x + dx, y: positions[id].y + dy };
-        }
+      // 定位基准：**视窗左上角**，不是「选中节点的包围盒」。
+      //
+      // 用包围盒的话，只要选中范围里混进了一个靠左/靠上的节点，整块就贴到它那儿去——
+      // 用户视窗在 C 区，C 区节点和隔壁 A 区在空间上交错（y 差几百、节点高 667，
+      // 边框重叠），near 一勾就带上了 A 区的节点；keepLeft 取 A 的最小 x，
+      // 于是 C 区整片被拽到 A 区旁边，用户看到的就是「我明明离得老远，
+      // 结果 11~20 跑到 1~10 那边去了」（2026-12-22 真实反馈，两次）。
+      //
+      // 视窗左上角是用户此刻真正的参照物：整理完的东西就该在眼前这块，
+      // 不会因为选中集合里恰好有个远处节点而整体漂移。
+      // 把整块**居中**放进视窗，不是贴左上角：
+      // 贴角的话整理完的东西全挤在左上，右边和下边空一大片，看着像「跑偏了」，
+      // 而且和小屏幕上的面板挤在一起。居中的是整块的包围盒中心，不是第一个节点。
+      const laidX = Object.values(positions).map((p) => p.x);
+      const laidY = Object.values(positions).map((p) => p.y);
+      const laidW = Math.max(...prepared.map((it) => it.width || 454));
+      const laidH = Math.max(...prepared.map((it) => it.height || 226));
+      const blockMinX = Math.min(...laidX);
+      const blockMinY = Math.min(...laidY);
+      const blockW = Math.max(...laidX) - blockMinX + laidW;
+      const blockH = Math.max(...laidY) - blockMinY + laidH;
+      // 视窗中心 - 块的一半 = 块左上角该落的位置；再换算成整体平移量
+      const targetLeft = viewLeft + (viewW - blockW) / 2;
+      const targetTop = viewTop + (viewH - blockH) / 2;
+      const dx = Math.round(targetLeft) - blockMinX;
+      const dy = Math.round(targetTop) - blockMinY;
+      for (const id of Object.keys(positions)) {
+        positions[id] = { x: positions[id].x + dx, y: positions[id].y + dy };
       }
 
       const moving = prepared.filter((item) => {
@@ -1020,13 +1081,13 @@ async function executeTool(name, args) {
       // 整次整理只进一条撤销记录：用户按一次 Ctrl+Z 全部回原位，
       // 而不是按 27 次才退回去。传 true 是强制压栈——不然 1.2 秒内的
       // 连续操作会被合并，整理可能和上一步挤成一条
-      if (!args.dry_run) graph.captureUndo?.(true);
+      if (!dryRun) graph.captureUndo?.(true);
 
       for (const item of moving) {
         const target = positions[item.id];
         const node = graph.findNode?.(item.id) || list.find((n) => String(n.id) === item.id);
         if (!node || !target) continue;
-        if (args.dry_run) continue;
+        if (dryRun) continue;
         // 和拖拽时的写法保持一致：直接给 position 换一个新对象。
         // 不要碰 computedPosition —— 那是 Vue Flow 自己算出来的只读值
         node.position = { x: target.x, y: target.y };
@@ -1036,7 +1097,7 @@ async function executeTool(name, args) {
         .map(([zone, count]) => `${zone} ${count} 个`)
         .join("、");
       const chainText = mode === "lanes" && stats.chains ? `，视频分成 ${stats.chains} 条链、每条一排` : "";
-      if (args.dry_run) {
+      if (dryRun) {
         return { ok: true, message: `（演练）准备整理 ${moving.length} 个节点：${zoneText}${chainText}。画布没有改动。` };
       }
       // 位置不对时，把「整理前后这批节点的包围盒」一并写进返回，用户和模型
@@ -1047,16 +1108,37 @@ async function executeTool(name, args) {
         return { x: Number(node?.position?.x) || 0, y: Number(node?.position?.y) || 0 };
       }).filter(() => true);
       const newBox = moving
-        .map((item) => positions[item.id])
+        .map((item) => {
+          const p = positions[item.id];
+          return p ? { x: p.x, y: p.y, width: item.width, height: item.height } : null;
+        })
         .filter(Boolean);
       const boxOf = (rows) => (rows.length
         ? `(${Math.round(Math.min(...rows.map((r) => r.x)) ?? 0)}, ${Math.round(Math.min(...rows.map((r) => r.y)) ?? 0)})`
         : "");
+      // 实际排成了几行几列：只报起始坐标的话，模型看 y 变了一点就以为
+      // 「排成两排了」，而屏幕上其实还是一条长龙——它照着这个假象继续往下说，
+      // 用户看到的就是「它说人物一行四视图一行，实际全挤一行」
+      //（2026-12-22 真实反馈）
+      const rowsOf = (() => {
+        const ys = [...new Set(newBox.map((p) => Math.round(p.y)))].sort((a, b) => a - b);
+        return ys.length;
+      })();
+      const shapeText = newBox.length
+        ? `实际排成 ${rowsOf} 行（横向跨度 ${Math.round(
+          Math.max(...newBox.map((p) => p.x + (p.width || 454)))
+          - Math.min(...newBox.map((p) => p.x))
+        )}px）`
+        : "";
       return {
         ok: true,
         message:
           `已整理 ${moving.length} 个节点：${zoneText}${chainText}。`
-          + `位置从 ${boxOf(oldBox)} 到 ${boxOf(newBox)}。`
+          + `${shapeText}。`
+          + (scopeNote ? `\n⚠️ ${scopeNote}` : "")
+          + (rowsOf > 3 && moving.length > rowsOf
+            ? "如果这不是你要的形状，换一种 layout（zones=每区一行 / lanes=按区分列 / row=横排一条线）。"
+            : "")
           + "按一次 Ctrl+Z 可以全部退回原来的位置。",
       };
     }
@@ -1378,6 +1460,23 @@ async function executeTool(name, args) {
           }
           const curX = Number(node.position?.x) || 0;
           const curY = Number(node.position?.y) || 0;
+          // 单次位移上限：模型常用「从 (0,0) 开始整齐铺开」的写法，
+          // 但画布坐标是绝对的——节点原本在 (9000, 5000)，一 move 到 (0,0)
+          // 就凭空飞走 1 万像素，用户看到的就是「整片节点没了」
+          //（2026-12-22 真实事故：8 个节点被铺到 (0,0)/(1200,1000)…，全部飞出视窗）。
+          // 距离过大一律拒绝：挪一格两格没问题，跨区域搬家必须用 tidy_canvas
+          const jump = Math.hypot(nx - curX, ny - curY);
+          const MAX_JUMP = 3000;
+          if (jump > MAX_JUMP) {
+            problems.push(
+              `第 ${i + 1} 个操作：把「${op.node}」从 (${Math.round(curX)}, ${Math.round(curY)}) `
+              + `挪到 (${Math.round(nx)}, ${Math.round(ny)}) 要跨 ${Math.round(jump)} 像素，已拒绝。`
+              + "这多半是把「从 (0,0) 开始铺」当成了绝对坐标——那样节点会整片飞走。"
+              + `要在这个位置附近排布，请用相对偏移 dx/dy（比如 dx=${Math.round(nx - curX)}）；`
+              + "要整体重排请用 tidy_canvas",
+            );
+            continue;
+          }
           if (Math.abs(curX - nx) < 2 && Math.abs(curY - ny) < 2) {
             // 目标位置就是当前位置：模型多半是从 inspect 里读到坐标又原样写回来，
             // 以为自己「排」了一次。如实告诉它已经在那个位置，别算成功
@@ -1655,7 +1754,7 @@ async function executeTool(name, args) {
       // 删全部 / 删某个工作流的全部：按名字删不干净（节点经常重名，
       // 55 个节点可能重名成 5 个名字，一轮最多删 5 个），这条路必须留着
       let plan;
-      if (args.all) {
+      if (asBool(args.all)) {
         const want = String(args.workflow || "").trim();
         const nodes = (graph?.nodes?.value || []).filter((n) => {
           if (!want) return true;
