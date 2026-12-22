@@ -9,6 +9,7 @@
           :open="loraOpenOf(field)"
           @update="$emit('set-value', field, $event)"
           @toggle="$emit('toggle-lora', field, $event)"
+          @reset="$emit('reset-value', field)"
         />
 
         <!-- 边界框：固定放在所有参数与 LoRA 之后 -->

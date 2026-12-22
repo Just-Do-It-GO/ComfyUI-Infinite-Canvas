@@ -45,6 +45,19 @@ export function useNodeFields({ props, graph, ownMedia, inputMedia, displaySrc }
     props.data.params = params;
   }
 
+  // 恢复默认：直接删掉节点自己存的这个值，让 valueOf 落回 field.default
+  //（工作流定义里的当前值）。不能写成「渲染时用默认值」——那样只是看起来回去了，
+  // 参数里还留着旧值，跑起来照样用旧的
+  function resetValue(field) {
+    graph?.captureUndo?.();
+    const params = { ...(props.data.params || {}) };
+    const group = { ...(params[field.nodeId] || {}) };
+    delete group[field.key];
+    if (Object.keys(group).length) params[field.nodeId] = group;
+    else delete params[field.nodeId];
+    props.data.params = params;
+  }
+
   function toNumber(raw) {
     const num = Number(raw);
     return Number.isFinite(num) ? num : raw;
@@ -307,6 +320,7 @@ export function useNodeFields({ props, graph, ownMedia, inputMedia, displaySrc }
     mediaNames,
     editableFields,
     loraFields,
+    resetValue,
     bboxFields,
     loraOpenOf,
     setLoraOpen,

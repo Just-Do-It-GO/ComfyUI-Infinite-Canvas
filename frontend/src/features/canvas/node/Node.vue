@@ -254,6 +254,7 @@
           :bbox-background="bboxBackground"
           @set-value="setValue"
           @toggle-lora="setLoraOpen"
+          @reset-value="resetValue"
           @save-bbox="saveBbox"
         />
 
@@ -505,6 +506,7 @@ const {
   loadFields,
   valueOf,
   setValue,
+  resetValue,
   toNumber,
   ratioOf,
   optionsOf,

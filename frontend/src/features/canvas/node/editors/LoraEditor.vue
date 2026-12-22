@@ -22,8 +22,30 @@
             />
           </svg>
         </button>
+        <!-- 批量操作：紧贴在标题后面。全禁用 = 每条 enabled=false；
+             恢复默认 = 清掉值，落回工作流的 field.default -->
+        <button
+          class="lora-batch"
+          type="button"
+          :disabled="!rows.length || !rows.some((row) => row.enabled)"
+          title="把这一组 LoRA 全部禁用（强度/触发词保留）"
+          @click.stop="disableAll"
+        >
+          禁用全部
+        </button>
+        <button
+          class="lora-batch"
+          type="button"
+          :disabled="!rows.length"
+          title="恢复成工作流的默认状态（丢掉这里改过的 LoRA 配置）"
+          @click.stop="resetDefault"
+        >
+          恢复默认
+        </button>
       </div>
-      <button class="lora-add" type="button" @click.stop="addRow">+ 添加 LoRA</button>
+      <div class="lora-head-actions">
+        <button class="lora-add" type="button" @click.stop="addRow">+ 添加 LoRA</button>
+      </div>
     </div>
 
     <div v-if="!rows.length" class="lora-empty">
@@ -130,7 +152,7 @@ const props = defineProps({
   // 展开状态可以由外层托管（存进节点数据，随画布保存）；不传时退化成组件内部状态
   open: { type: Boolean, default: null },
 });
-const emit = defineEmits(["update", "toggle"]);
+const emit = defineEmits(["update", "toggle", "reset"]);
 
 const { loras, load } = useLoras();
 const clipOpen = reactive({});
@@ -243,6 +265,20 @@ function setStrength(index, raw) {
 
 function removeRow(index) {
   write(rows.value.filter((_, i) => i !== index));
+}
+
+// 把每条都改成禁用——强度 / 触发词不动，只是不生效。
+// 画布上「先全关掉看看效果」是最常做的操作，之前只能一行行点
+function disableAll() {
+  if (!rows.value.length) return;
+  write(rows.value.map((row) => ({ ...row, enabled: false })));
+}
+
+// 恢复默认：交给父组件把 field 上存的值清掉，节点就落回工作流的默认值。
+// 不在这里自己写一个「默认 JSON」——默认值来自工作流定义（field.default），
+// 组件看不到它
+function resetDefault() {
+  emit("reset");
 }
 
 // 下拉里始终保留当前值：文件被删掉时也能看到原来的选择
@@ -385,6 +421,38 @@ onMounted(async () => {
 .lora-add:hover {
   background: var(--accent-yellow);
   color: var(--c-on-accent);
+}
+
+/* 批量操作区：和「添加 LoRA」并排，靠右 */
+.lora-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.lora-batch {
+  flex: 0 0 auto;   /* 标题行窄的时候也不许被压扁 */
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--c-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--c-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.lora-batch:hover:not(:disabled) {
+  border-color: var(--c-text);
+  color: var(--c-text);
+}
+
+.lora-batch:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .lora-empty {

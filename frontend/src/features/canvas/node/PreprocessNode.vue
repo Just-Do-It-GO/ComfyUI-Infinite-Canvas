@@ -479,6 +479,7 @@
           :hint="`#${field.nodeId} ${field.key}`"
           :value="shotValue(shot, field)"
           @update="setShotValue(shot, field, $event)"
+          @reset="resetShotValue(shot, field)"
         />
 
         <!-- 边界框：尺寸跟随该任务的分辨率参数，背景跟随分镜素材 -->
@@ -880,6 +881,17 @@ function setShotValue(shot, field, value) {
   graph?.captureUndo?.();
   const params = { ...(shot.params || {}) };
   params[field.nodeId] = { ...(params[field.nodeId] || {}), [field.key]: value };
+  updateShot(shot.id, { params });
+}
+
+// 恢复默认：删掉这个分镜自己的值，落回工作流的 field.default
+function resetShotValue(shot, field) {
+  graph?.captureUndo?.();
+  const params = { ...(shot.params || {}) };
+  const group = { ...(params[field.nodeId] || {}) };
+  delete group[field.key];
+  if (Object.keys(group).length) params[field.nodeId] = group;
+  else delete params[field.nodeId];
   updateShot(shot.id, { params });
 }
 
