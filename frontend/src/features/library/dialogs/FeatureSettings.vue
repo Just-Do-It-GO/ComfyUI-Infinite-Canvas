@@ -394,7 +394,9 @@ async function save() {
   font-family: inherit;
   font-size: 11px;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  /* box-shadow 也要过渡：主按钮 hover 时多一圈柔和轮廓（和保存按钮 .fs-btn 一致），
+     不包含它的话轮廓会「啪」地跳出来，没有淡入 */
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease;
 }
 
 .fs-update-btn:hover {
@@ -414,7 +416,13 @@ async function save() {
 }
 
 .fs-update-btn-primary:hover {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-accent) 18%, transparent);
+  /* 必须显式把背景写回来：上面的 .fs-update-btn:hover 会把所有按钮刷成
+     深色底，primary 悬停时会从黄底变黑底（2026-12-22 反馈）。
+     和这个面板的「保存」按钮（.fs-btn）一致：原色不动，只加一圈柔和的轮廓 */
+  background: var(--accent-yellow);
+  border-color: var(--accent-yellow);
+  color: var(--c-on-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-accent) 18%, transparent);
 }
 
 .fs-update-btn-sm {
