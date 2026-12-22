@@ -1,26 +1,44 @@
 <template>
   <div class="align-bar">
     <span class="align-count">{{ count }}</span>
-    <button
-      v-for="action in actions"
-      :key="action.kind"
-      class="align-btn"
-      type="button"
-      :title="action.label"
-      @click="emit('align', action.kind)"
-    >
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-        <g
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.6"
-          stroke-linecap="round"
-        >
-          <path :d="action.axis" />
-          <rect v-for="(rect, i) in action.rects" :key="i" :x="rect[0]" :y="rect[1]" :width="rect[2]" :height="rect[3]" rx="1" />
-        </g>
-      </svg>
-    </button>
+    <!-- 排列（Figma Distribute / Tidy up）：调间距、整理成网格
+         放左边——批量摆节点时用的最多，最常找的操作放最顺手的位置 -->
+    <div class="align-group" title="排列">
+      <button
+        v-for="action in arrangeActions"
+        :key="action.kind"
+        class="align-btn"
+        type="button"
+        :title="action.label"
+        @click="emit('align', action.kind)"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path v-if="action.axis" :d="action.axis" />
+            <rect v-for="(rect, i) in action.rects" :key="i" :x="rect[0]" :y="rect[1]" :width="rect[2]" :height="rect[3]" rx="1" />
+          </g>
+        </svg>
+      </button>
+    </div>
+    <div class="align-sep" aria-hidden="true" />
+    <!-- 对齐（Figma Align）：把边缘收到同一条基准线上 -->
+    <div class="align-group" title="对齐">
+      <button
+        v-for="action in alignActions"
+        :key="action.kind"
+        class="align-btn"
+        type="button"
+        :title="action.label"
+        @click="emit('align', action.kind)"
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path v-if="action.axis" :d="action.axis" />
+            <rect v-for="(rect, i) in action.rects" :key="i" :x="rect[0]" :y="rect[1]" :width="rect[2]" :height="rect[3]" rx="1" />
+          </g>
+        </svg>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -34,7 +52,8 @@ defineProps({
 
 const emit = defineEmits(["align"]);
 
-const actions = [
+// 对齐组（Figma Align）
+const alignActions = [
   {
     kind: "left",
     label: "左对齐",
@@ -72,6 +91,28 @@ const actions = [
     rects: [[5, 5, 4, 12], [11, 9, 4, 8], [17, 7, 4, 10]],
   },
 ];
+
+// 排列组（Figma Distribute / Tidy up）
+const arrangeActions = [
+  {
+    kind: "distribute-horizontal",
+    label: "水平等距分布（首尾固定，中间均分）",
+    axis: "M3 12h18",
+    rects: [[4, 7, 5, 10], [9.5, 7, 5, 10], [15, 7, 5, 10]],
+  },
+  {
+    kind: "distribute-vertical",
+    label: "垂直等距分布（首尾固定，中间均分）",
+    axis: "M12 3v18",
+    rects: [[7, 4, 10, 5], [7, 9.5, 10, 5], [7, 15, 10, 5]],
+  },
+  {
+    kind: "tidy",
+    label: "整理（按排分组，排内排间等距）",
+    axis: "",
+    rects: [[4, 5, 7, 5], [13, 5, 7, 5], [4, 14, 7, 5], [13, 14, 7, 5]],
+  },
+];
 </script>
 
 <style scoped>
@@ -96,6 +137,21 @@ const actions = [
   color: var(--c-muted);
   font-size: 12px;
   text-align: center;
+}
+
+/* 两组：对齐（边缘贴线） / 排列（调间距、整理网格） */
+.align-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.align-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--c-line);
+  flex: 0 0 auto;
 }
 
 .align-btn {

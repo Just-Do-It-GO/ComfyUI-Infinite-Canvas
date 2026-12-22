@@ -100,12 +100,19 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
       anchor.position.x + anchorSize.w,
     ];
 
-    let best = null;
+    // 两个轴各自找一个「最近的」候选：竖线（x 轴）和横线（y 轴）可以同时命中。
+    // 以前只留一个 best，横竖都够得着时只会取更近的那个轴——拖到角上对齐时
+    // 只能吸一边，另一边的线明明也在范围内却没用上。
+    let bestX = null;
+    let bestY = null;
     const consider = (axis, delta, line, other) => {
       if (Math.abs(delta) > threshold) return;
-      // 同帧多个候选命中时取更近的那条
-      if (!best || Math.abs(delta) < Math.abs(best.delta)) {
-        best = { axis, delta, at: line, other };
+      const cur = axis === "x" ? bestX : bestY;
+      // 同轴多个候选命中时取更近的那条
+      if (!cur || Math.abs(delta) < Math.abs(cur.delta)) {
+        const hit = { axis, delta, at: line, other };
+        if (axis === "x") bestX = hit;
+        else bestY = hit;
       }
     };
     for (const other of flow.nodes.value) {
@@ -125,32 +132,39 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
       }
     }
 
-    if (!best) {
+    if (!bestX && !bestY) {
       snapGuides.value = [];
       return;
     }
     // 多选拖动时整组平移同一个量，保持相对位置不变
-    const shiftX = best.axis === "x" ? best.delta : 0;
-    const shiftY = best.axis === "y" ? best.delta : 0;
+    const shiftX = bestX ? bestX.delta : 0;
+    const shiftY = bestY ? bestY.delta : 0;
     for (const item of dragged) {
       item.position = { x: item.position.x + shiftX, y: item.position.y + shiftY };
     }
-    // 参考线长度：盖住整组被拖节点和目标节点在垂直于吸附轴方向上的并集
-    let from = Infinity;
-    let to = -Infinity;
-    const span = (item) => {
-      const { w, h } = nodeSize(item);
-      if (best.axis === "y") {
-        from = Math.min(from, item.position.x);
-        to = Math.max(to, item.position.x + w);
-      } else {
-        from = Math.min(from, item.position.y);
-        to = Math.max(to, item.position.y + h);
-      }
+    // 参考线长度：盖住整组被拖节点和目标节点在垂直于吸附轴方向上的并集。
+    // 两个轴都命中时各画一条（一竖一横），互不影响
+    const spanLine = (best) => {
+      let from = Infinity;
+      let to = -Infinity;
+      const span = (item) => {
+        const { w, h } = nodeSize(item);
+        if (best.axis === "y") {
+          from = Math.min(from, item.position.x);
+          to = Math.max(to, item.position.x + w);
+        } else {
+          from = Math.min(from, item.position.y);
+          to = Math.max(to, item.position.y + h);
+        }
+      };
+      for (const item of dragged) span(item);
+      span(best.other);
+      return { axis: best.axis, at: best.at, from, to };
     };
-    for (const item of dragged) span(item);
-    span(best.other);
-    snapGuides.value = [{ axis: best.axis, at: best.at, from, to }];
+    const guides = [];
+    if (bestX) guides.push(spanLine(bestX));
+    if (bestY) guides.push(spanLine(bestY));
+    snapGuides.value = guides;
   });
 
   const offDragStop = flow.onNodeDragStop(() => {
@@ -203,6 +217,10 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
   // 1) 每个组作为整体收到基准线上（组的边 / 中心落在目标线，组内偏移不变）。
   // 2) 沿排开轴按组做防碰撞排开：组跟组重叠（含间距）才整组顺推，组内不动。
   function alignSelected(kind) {
+    // 分布 / 整理不是「对齐」，这里按名字转发
+    if (kind === "distribute-horizontal") return distribute("horizontal");
+    if (kind === "distribute-vertical") return distribute("vertical");
+    if (kind === "tidy") return tidyUp();
     const targets = nodes.value.filter((item) => boxSelectedIds.has(item.id));
     if (targets.length < 2) return;
     let minX = Infinity;
@@ -327,5 +345,130 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
     layoutRevision.value += 1;
   }
 
-  return { snapEnabled, snapGuides, toggleSnap, alignSelected, selectionBounds };
+  // ---------------------------------------------------------- 分布（Distribute）
+  // 对标 Figma：**首尾固定，中间等间距**。
+  // 固定最左和最右（或最上和最下）两个节点，把中间的按「间隙相等」铺开。
+  // 和「对齐」不同：对齐是把边收到同一根线上；分布是在两端之间摊开。
+  function distribute(axis) {
+    const boxes = nodes.value
+      .filter((item) => boxSelectedIds.has(item.id))
+      .map((item) => {
+        const { w, h } = nodeSize(item);
+        const x = Number(item.position?.x) || 0;
+        const y = Number(item.position?.y) || 0;
+        return { item, x, y, w, h };
+      });
+    if (boxes.length < 3) return;   // 少于 3 个没有「中间」可分布
+    const horizontal = axis === "horizontal";
+    // 按这个方向上的起点排序（左→右 / 上→下）
+    const sorted = [...boxes].sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    // 两端的「内侧边」之间可用的总空间
+    const spanStart = horizontal ? first.x + first.w : first.y + first.h;
+    const spanEnd = horizontal ? last.x : last.y;
+    const totalGap = spanEnd - spanStart;
+    const inner = sorted.slice(1, -1);
+    if (!inner.length) return;
+    const widthSum = inner.reduce((sum, b) => sum + (horizontal ? b.w : b.h), 0);
+    // 每个间隙 = (总空间 - 中间节点宽度之和) / (间隙数)
+    const gap = (totalGap - widthSum) / (inner.length + 1);
+    if (!Number.isFinite(gap)) return;
+    const moves = new Map();
+    let cursor = spanStart + gap;
+    for (const b of inner) {
+      const pos = Math.round(cursor);
+      const next = horizontal ? { x: pos, y: b.y } : { x: b.x, y: pos };
+      if (Math.abs(next.x - b.x) > 0.5 || Math.abs(next.y - b.y) > 0.5) moves.set(b.item.id, next);
+      cursor += (horizontal ? b.w : b.h) + gap;
+    }
+    if (!moves.size) return;
+    captureUndo(true);
+    nodes.value = nodes.value.map((item) =>
+      moves.has(item.id) ? { ...item, position: moves.get(item.id) } : item
+    );
+    layoutRevision.value += 1;
+  }
+
+  // ---------------------------------------------------------- 整理（Tidy up）
+  // 对标 Figma 的 Tidy up：把散乱的选中节点按「排 / 列」重新摆等距，
+  // 关键是**保留行结构**——不像「左对齐」那样把多排全挤成一列。
+  //
+  // 1) 按 y 方向的重叠把节点聚成「排」（y 有重叠 → 同一排）
+  // 2) 每排内部：按 x 排序、保持行内顺序、等间距
+  // 3) 排与排之间：等间距
+  // 4) 排与排的左边对齐到同一个 x（整个选区的 minX）
+  // 这样原本两排的布局，整理完还是两排，只是排内和排间都整齐了。
+  function tidyUp() {
+    const boxes = nodes.value
+      .filter((item) => boxSelectedIds.has(item.id))
+      .map((item) => {
+        const { w, h } = nodeSize(item);
+        const x = Number(item.position?.x) || 0;
+        const y = Number(item.position?.y) || 0;
+        return { item, x, y, w, h };
+      });
+    if (boxes.length < 2) return;
+
+    // 按 y 聚类成「排」：**看 y 中心是否接近**，不看范围有没有重叠。
+    //
+    // 以前是用「范围有重叠」判——那样会像并查集一样传递：
+    // 节点 A 和 B 重叠 → 并进一排（范围被拉大）→ C 又和这个范围重叠 → 也进 ...
+    // 15 个散落节点被串成一排（2026-12-22 实测：点「整理」全变一行）。
+    // 中心线比较没有传递性；阈值取半个节点高（同排的 y 中心就该对齐）
+    const rows = [];
+    for (const b of [...boxes].sort((p, q) => p.y - q.y)) {
+      const centerY = b.y + b.h / 2;
+      // 找「中心线最接近」的那一排
+      let best = null;
+      let bestDist = Infinity;
+      for (const row of rows) {
+        const rowCenter = row.reduce((sum, r) => sum + (r.y + r.h / 2), 0) / row.length;
+        const dist = Math.abs(centerY - rowCenter);
+        const tol = (Math.max(b.h, ...row.map((r) => r.h))) / 2;
+        if (dist <= tol && dist < bestDist) {
+          best = row;
+          bestDist = dist;
+        }
+      }
+      if (best) best.push(b);
+      else rows.push([b]);
+    }
+    // 排内按 x 排序（保持用户从左到右的意图）
+    for (const row of rows) row.sort((p, q) => p.x - q.x);
+
+    const minX = Math.min(...boxes.map((b) => b.x));
+    const moves = new Map();
+
+    // 每排宽 = 节点宽度之和；排内间隙按「统一间隙」铺开
+    // 统一间隙取：所有排里「紧挨着两节点」的最小间隙，没有就用对齐用的 ALIGN_GAP
+    let rowGap = ALIGN_GAP;
+    for (const row of rows) {
+      for (let i = 1; i < row.length; i += 1) {
+        const g = row[i].x - (row[i - 1].x + row[i - 1].w);
+        if (Number.isFinite(g) && g > 0 && g < rowGap) rowGap = g;
+      }
+    }
+    // 排高：取该排最高的节点；排间间隙同样用 ALIGN_GAP
+    let cursorY = Math.min(...boxes.map((b) => b.y));
+    for (const row of rows) {
+      let cursorX = minX;
+      for (const b of row) {
+        const next = { x: Math.round(cursorX), y: Math.round(cursorY) };
+        if (Math.abs(next.x - b.x) > 0.5 || Math.abs(next.y - b.y) > 0.5) moves.set(b.item.id, next);
+        cursorX += b.w + rowGap;
+      }
+      cursorY += Math.max(...row.map((b) => b.h)) + ALIGN_GAP;
+    }
+    if (!moves.size) return;
+    captureUndo(true);
+    nodes.value = nodes.value.map((item) =>
+      moves.has(item.id) ? { ...item, position: moves.get(item.id) } : item
+    );
+    layoutRevision.value += 1;
+  }
+
+  return {
+    snapEnabled, snapGuides, toggleSnap, alignSelected, distribute, tidyUp, selectionBounds,
+  };
 }
