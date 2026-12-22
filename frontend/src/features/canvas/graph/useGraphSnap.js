@@ -11,6 +11,9 @@ import { NODE_WIDTH, NODE_HEIGHT } from "./constants.js";
 // 结构拆散；组与组之间沿排开轴做防碰撞排开。
 
 const SNAP_STORAGE_KEY = "ic-canvas-snap";
+// 连线显示模式：all（全部）/ selected（仅选中节点的连线）/ none（全部隐藏）
+const EDGE_MODE_KEY = "ic-canvas-edge-mode";
+const EDGE_MODES = ["all", "selected", "none"];
 // 命中阈值（屏幕像素）：吸附判定按当前缩放折算成画布坐标， zoom 越大判定越松
 const SNAP_THRESHOLD_PX = 8;
 
@@ -58,6 +61,27 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
       // 写不了就算了，本次会话内照常生效
     }
     if (!snapEnabled.value) snapGuides.value = [];
+  }
+
+  // 连线显示模式：三态循环 all → selected → none → all。
+  // 只改显示、不动 edges 数据——隐藏连线不影响连通性、运行，端口也照常高亮
+  // （端口的高亮来自 connectedTargets，它读的是 edges，不是「渲染出来的线」）。
+  const edgeMode = ref("all");
+  try {
+    const saved = localStorage.getItem(EDGE_MODE_KEY);
+    if (EDGE_MODES.includes(saved)) edgeMode.value = saved;
+  } catch {
+    // 隐私模式读不了就用默认值
+  }
+
+  function cycleEdgeMode() {
+    const idx = EDGE_MODES.indexOf(edgeMode.value);
+    edgeMode.value = EDGE_MODES[(idx + 1) % EDGE_MODES.length];
+    try {
+      localStorage.setItem(EDGE_MODE_KEY, edgeMode.value);
+    } catch {
+      // 写不了就算了，本次会话内照常生效
+    }
   }
 
   // 本次拖动开始时被抓节点的 id 和原始坐标：拖动中靠它算主轴方向
@@ -470,5 +494,6 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
 
   return {
     snapEnabled, snapGuides, toggleSnap, alignSelected, distribute, tidyUp, selectionBounds,
+    edgeMode, cycleEdgeMode,
   };
 }

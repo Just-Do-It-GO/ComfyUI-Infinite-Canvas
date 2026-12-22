@@ -80,7 +80,9 @@
       <TabBar
         :agent-open="agentOpen"
         :snap="snapEnabled"
+        :edge-mode="edgeMode"
         @toggle-snap="toggleSnap"
+        @cycle-edge-mode="cycleEdgeMode"
         @focus="focusLastNode"
         @fit="fitCanvasView"
         @canvas="openDialog('canvas')"
@@ -122,7 +124,7 @@
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { VueFlow, getBezierPath } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
-import { gestureHeld } from "./shared/keyboard/keymap.js";
+import { gestureHeld, matchShortcut } from "./shared/keyboard/keymap.js";
 import WorkflowNode from "./features/canvas/node/Node.vue";
 import PreprocessNode from "./features/canvas/node/PreprocessNode.vue";
 import TimelineNode from "./features/canvas/node/TimelineNode.vue";
@@ -293,6 +295,8 @@ const {
   snapEnabled,
   snapGuides,
   toggleSnap,
+  edgeMode,
+  cycleEdgeMode,
   alignSelected,
   selectionBounds,
 } = useGraph();
@@ -492,11 +496,13 @@ function scheduleSnapshot() {
 watch([nodes, edges], scheduleSnapshot, { deep: false });
 
 onMounted(() => {
+  window.addEventListener("keydown", onEdgeModeKey);
   reportCanvasSnapshot();
   snapshotTimer = setInterval(reportCanvasSnapshot, 30000);
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onEdgeModeKey);
   clearInterval(snapshotTimer);
   clearTimeout(snapshotDebounce);
 });
@@ -726,6 +732,21 @@ function onCutKeyDown(event) {
   if (event.key !== "Escape") return;
   event.preventDefault();
   resetCut();
+}
+
+// 连线显示切换（默认 Alt+E，可在快捷键面板里改）。
+// 焦点在输入框 / 面板里的时候不接，免得抢了打字
+function onEdgeModeKey(event) {
+  if (event.defaultPrevented || event.isComposing) return;
+  const target = event.target;
+  if (target instanceof HTMLElement) {
+    if (target.isContentEditable) return;
+    const tag = target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  }
+  if (matchShortcut(event, "canvas") !== "canvas.cycleEdgeMode") return;
+  event.preventDefault();
+  cycleEdgeMode();
 }
 
 // 右键画布空白处：在鼠标位置弹出节点菜单。落在节点 / 面板 / 输入框上的右键保持原样
@@ -991,6 +1012,7 @@ onBeforeUnmount(() => {
 provide("canvasGraph", {
   nodes,
   edges,
+  edgeMode,
   appendMedia,
   appendItems,
   mediaDropTarget,

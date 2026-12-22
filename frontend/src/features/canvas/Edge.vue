@@ -1,10 +1,13 @@
 <template>
-  <BaseEdge
-    :path="path"
-    :marker-end="markerEnd"
-    class="canvas-edge"
-    :class="{ 'is-highlight': linkedToSelected, 'is-running': linkedToRunning }"
-  />
+  <!-- 连线显示模式：none / selected 下不画这条线（端口照常显示、仍高亮）。
+       数据里的 edges 没动——只是不渲染，连通性和运行都不受影响 -->
+  <template v-if="visible">
+    <BaseEdge
+      :path="path"
+      :marker-end="markerEnd"
+      class="canvas-edge"
+      :class="{ 'is-highlight': linkedToSelected, 'is-running': linkedToRunning }"
+    />
 
   <!-- 高亮 / 运行中的连线：渐变按半个连线长度平铺并循环平移，
        一圈正好推进一个周期，循环处严丝合缝，不会出现空档 -->
@@ -71,6 +74,7 @@
       </button>
     </div>
   </EdgeLabelRenderer>
+  </template>
 </template>
 
 <script setup>
@@ -123,6 +127,16 @@ const linkedToSelected = computed(() =>
     (node) => node.id === props.source || node.id === props.target
   )
 );
+
+// 连线显示模式：all / selected（只看选中节点的线）/ none（全隐藏）。
+// 模式在 useGraphSnap 里维护、存 localStorage；这里只读。
+// 注意：隐藏的只是渲染，edges 数据不动——端口高亮、连通性、运行都不受影响
+const visible = computed(() => {
+  const mode = graph?.edgeMode?.value || "all";
+  if (mode === "all") return true;
+  if (mode === "none") return false;
+  return linkedToSelected.value;
+});
 
 // 端点节点正在运行（含排队）时，这条线也走流光，不用选中节点
 const runningIds = computed(() => {

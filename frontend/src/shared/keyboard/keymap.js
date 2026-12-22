@@ -41,6 +41,10 @@ function sanitizeOverrides(raw) {
     if (!id || typeof id !== "string" || id.length > 64) continue;
     if (!Array.isArray(combo) || !combo.length || combo.length > 4) continue;
     if (!combo.every((token) => typeof token === "string" && token && token.length <= 24)) continue;
+    // macOS 的 Alt+字母 会存成 "Dead"（dead key），那是录制时 keyOf 还没处理
+    // Dead 留下的坏数据——留着会让那条快捷键永远匹配不上，直接丢掉这条覆盖
+    // （落回默认键位，用户重新录一遍就是对的）
+    if (combo.some((token) => token.toLowerCase() === "dead")) continue;
     out[id] = combo.slice();
   }
   return out;

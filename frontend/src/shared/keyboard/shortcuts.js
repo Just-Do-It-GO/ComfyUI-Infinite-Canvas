@@ -35,6 +35,7 @@ export const SHORTCUT_GROUPS = [
       { id: "canvas.copy", combos: [["Mod", "C"]], label: "复制选中节点" },
       { id: "canvas.paste", combos: [["Mod", "V"]], label: "粘贴节点（文字 / 图片会新建节点）" },
       { id: "canvas.pack", combos: [["Shift", "G"]], label: "把框选节点打包成素材节点" },
+      { id: "canvas.cycleEdgeMode", combos: [["Alt", "E"]], label: "切换连线显示（全部 / 仅选中 / 隐藏）" },
       { id: "canvas.delete", combos: [["Delete"], ["Backspace"]], label: "删除选中节点" },
       // 带键位的手势也归在画布：它们和上面的键盘动作是同一批操作，
       // 分开列会让人在两块卡片之间来回找。

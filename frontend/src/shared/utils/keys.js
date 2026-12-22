@@ -29,6 +29,9 @@ export function keyOf(event) {
     !key ||
     lower === "process" ||
     lower === "unidentified" ||
+    // macOS 的 Alt+字母 会变成 "Dead"（dead key，等下一个字符组合成重音），
+    // 比如 Alt+E → "Dead"；不按 code 换算永远对不上快捷键
+    lower === "dead" ||
     event.keyCode === 229 ||
     (key.length === 1 && key.charCodeAt(0) > 127);
 

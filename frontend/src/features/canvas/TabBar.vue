@@ -77,6 +77,67 @@
         </svg>
       </button>
 
+      <!-- 连线显示：三态循环（全部 / 仅选中 / 隐藏）——隐藏态用红色警示 -->
+      <button
+        class="tb-btn"
+        type="button"
+        :class="{ 'is-on': edgeMode === 'selected', 'is-off': edgeMode === 'none' }"
+        :title="edgeMode === 'all' ? '连线：显示全部（点击切换到「仅选中」）' : edgeMode === 'selected' ? '连线：仅显示选中节点的连线（点击切换到「全部隐藏」）' : '连线：全部隐藏（点击切换到「显示全部」）'"
+        @click="emit('cycleEdgeMode')"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <!--
+            和画布里的连线同一套视觉：
+              左边是节点端口出来的小圆点、右边是接进去的圆点，中间一条贝塞尔弧线。
+            三种状态：
+              全部   → 画线
+              仅选中 → 画线 + 左边那个点实心（表示「只跟它有关」）
+              隐藏   → 线变虚线，再加一道斜杠
+          -->
+          <circle
+            cx="4.5"
+            cy="9"
+            r="1.6"
+            :fill="edgeMode === 'selected' ? 'currentColor' : 'none'"
+            stroke="currentColor"
+            stroke-width="1.4"
+          />
+          <circle
+            cx="19.5"
+            cy="15"
+            r="1.6"
+            :fill="edgeMode === 'selected' ? 'currentColor' : 'none'"
+            stroke="currentColor"
+            stroke-width="1.4"
+          />
+          <path
+            v-if="edgeMode !== 'none'"
+            d="M6 9c4 0 8 6 12 6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+          <path
+            v-if="edgeMode === 'none'"
+            d="M6 9c4 0 8 6 12 6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-dasharray="2 2.4"
+          />
+          <path
+            v-if="edgeMode === 'none'"
+            d="M19 4L5 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+
       <!-- 搜索节点：回车聚焦第一个匹配项，再回车依次跳到下一个 -->
       <input
         v-model="keyword"
@@ -200,9 +261,11 @@ defineProps({
   agentOpen: { type: Boolean, default: false },
   // 拖拽吸附开关：开启时左端磁铁按钮高亮
   snap: { type: Boolean, default: false },
+  // 连线显示模式：all（全部）/ selected（仅选中节点的连线）/ none（全部隐藏）
+  edgeMode: { type: String, default: "all" },
 });
 
-const emit = defineEmits(["focus", "fit", "canvas", "assets", "workflow", "locate", "agent", "toggleSnap"]);
+const emit = defineEmits(["focus", "fit", "canvas", "assets", "workflow", "locate", "agent", "toggleSnap", "cycleEdgeMode"]);
 
 const keyword = ref("");
 </script>
@@ -281,6 +344,16 @@ const keyword = ref("");
 .tb-btn.is-on:hover {
   color: var(--c-accent);
   background: color-mix(in srgb, var(--c-accent) 26%, transparent);
+}
+
+/* 连线全部隐藏：用危险色警示——画布上很多线「突然没了」是容易被当成 bug 的 */
+.tb-btn.is-off {
+  color: var(--c-danger);
+  background: color-mix(in srgb, var(--c-danger) 16%, transparent);
+}
+.tb-btn.is-off:hover {
+  color: var(--c-danger);
+  background: color-mix(in srgb, var(--c-danger) 26%, transparent);
 }
 
 .tb-sep {
