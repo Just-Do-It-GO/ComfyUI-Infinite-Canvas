@@ -100,9 +100,13 @@
                 </button>
               </div>
 
+              
+
+              <!-- 绘制 / 全景 / 调色：一组，间距和下面的镜像组一致 -->
+              <div v-if="mode === 'preview' && isImage" class="side-edit-group">
               <!-- 绘制：在预览图上直接涂抹 -->
               <button
-                v-if="mode === 'preview' && isImage"
+                v-if="!panorama"
                 class="side-action side-edit"
                 :class="{ 'is-active': editing }"
                 type="button"
@@ -121,9 +125,42 @@
                 <span>{{ editing ? "退出绘制" : "绘制" }}</span>
               </button>
 
-              <!-- 调色：PS 曲线风格的调色板；绘制中隐藏，避免和笔迹打架 -->
+              <!-- 全景：等距柱状图（360 全图）的交互查看，拖动转视角 / 滚轮缩放 -->
               <button
                 v-if="mode === 'preview' && isImage && !editing"
+                class="side-action side-panorama"
+                :class="{ 'is-active': panorama }"
+                type="button"
+                :title="panorama ? '退出全景' : '全景查看（360 图）'"
+                @click="togglePanorama"
+              >
+                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                  <ellipse
+                    cx="12" cy="12" rx="9" ry="4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                  <path
+                    d="M3 12a9 4.5 0 0 0 18 0"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                  />
+                  <path
+                    d="M12 7.5v9"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.4"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <span>{{ panorama ? "退出全景" : "全景" }}</span>
+              </button>
+
+              <!-- 调色：PS 曲线风格的调色板；绘制中隐藏，避免和笔迹打架 -->
+              <button
+                v-if="mode === 'preview' && isImage && !editing && !panorama"
                 class="side-action side-grade"
                 :class="{ 'is-active': grading }"
                 type="button"
@@ -141,6 +178,7 @@
                 </svg>
                 <span>调色</span>
               </button>
+              </div>
 
               <!-- 蒙板操作：进入蒙板模式后在右侧提供显示/隐藏与反相 -->
               <template v-if="mode === 'preview' && editing && maskMode">
@@ -206,10 +244,12 @@
                 <span>{{ comparing ? "退出对比" : "对比" }}</span>
               </button>
 
-              <!-- 预览工具：镜像 + 全屏 + 视频截帧，固定在工具栏底部 -->
-              <div v-if="mode === 'preview'" class="side-extra">
-                <!-- 镜像：先只翻转预览，点右下角「应用」才生成新图（绘制中隐藏，避免和未应用的笔迹打架） -->
-                <template v-if="isImage && !editing">
+              <!-- 预览工具：镜像 + 全屏 + 视频截帧，固定在工具栏底部。
+                   全景模式下面板内容不同：不要 auto margin，否则中间的间距会被撑大 -->
+              <div v-if="mode === 'preview'" class="side-extra" :class="{ 'is-panorama': panorama }">
+                                <!-- 镜像 + 全屏：和上面的绘制/全景/调色拉开一点距离 -->
+                <div v-if="!panorama" class="side-mirror">
+<template v-if="isImage && !editing">
                   <button
                     class="side-action"
                     :class="{ 'is-active': mirrorH }"
@@ -265,8 +305,7 @@
                     <span>垂直镜像</span>
                   </button>
                 </template>
-
-                <button class="side-action" type="button" @click="previewRef?.toggleFullscreen()">
+<button v-if="!panorama" class="side-action" type="button" @click="previewRef?.toggleFullscreen()">
                   <svg v-if="previewFullscreen" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                     <path
                       d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"
@@ -289,36 +328,66 @@
                   </svg>
                   <span>{{ previewFullscreen ? "退出全屏" : "全屏预览" }}</span>
                 </button>
+                </div>
+
+<!-- 全景模式：还原视角（滚轮/拖动之后一键回默认） -->
+                <button
+                  v-if="panorama"
+                  class="side-action"
+                  type="button"
+                  title="还原视角（回到初始视角）"
+                  @click="panoramaRef?.resetView()"
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <path
+                      d="M4 12a8 8 0 1 1 2.3 5.6M4 18v-5h5"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span>还原视角</span>
+                </button>
+
+                <!-- 全景模式：视窗比例（默认 16:9） -->
+                <div v-if="panorama" class="side-aspect">
+                  <SelectBox v-model="panoAspect" class="ratio-select" :options="PANO_ASPECTS" />
+                </div>
 
                 <template v-if="previewIsVideo">
-                  <button
-                    v-for="frame in FRAME_ACTIONS"
-                    :key="frame.key"
-                    class="side-action"
-                    type="button"
-                    :disabled="previewBusy"
-                    @click="previewRef?.exportFrame(frame.key)"
-                  >
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                      <rect
-                        x="3"
-                        y="6"
-                        width="18"
-                        height="12"
-                        rx="2"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                      />
-                      <path
-                        d="M3 10h18M10 6v12"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                      />
-                    </svg>
-                    <span>{{ frame.label }}</span>
-                  </button>
+                  <!-- 截帧导出和上面的镜像/全屏拉开一点距离：它们是另一类操作 -->
+                  <div class="side-frames">
+                    <button
+                      v-for="frame in FRAME_ACTIONS"
+                      :key="frame.key"
+                      class="side-action"
+                      type="button"
+                      :disabled="previewBusy"
+                      @click="previewRef?.exportFrame(frame.key)"
+                    >
+                      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <rect
+                          x="3"
+                          y="6"
+                          width="18"
+                          height="12"
+                          rx="2"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                        />
+                        <path
+                          d="M3 10h18M10 6v12"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                        />
+                      </svg>
+                      <span>{{ frame.label }}</span>
+                    </button>
+                  </div>
                 </template>
               </div>
             </div>
@@ -327,7 +396,7 @@
             <div
               ref="applyEl"
               class="side-apply"
-              :class="{ 'is-hidden': mode === 'preview' && !editing && !mirrorPending && !gradingPending }"
+              :class="{ 'is-hidden': mode === 'preview' && !editing && !mirrorPending && !gradingPending && !panorama }"
             >
               <button
                 v-if="mode === 'preview' && editing"
@@ -364,6 +433,15 @@
                 @click="batchOpen = !batchOpen"
               >
                 {{ gradeBatchBusy ? "批量中…" : "批量…" }}
+              </button>
+              <button
+                v-if="mode === 'preview' && panorama"
+                class="apply-btn"
+                type="button"
+                :disabled="panoramaExporting"
+                @click="exportPanoramaView"
+              >
+                {{ panoramaExporting ? "导出中…" : "导出当前视角" }}
               </button>
             </div>
           </aside>
@@ -519,7 +597,17 @@
                   </div>
                 </div>
 
+                <PanoramaViewer
+                  v-if="panorama && isImage"
+                  ref="panoramaRef"
+                  :item="previewItem"
+                  :aspect="panoAspect"
+                  @ready="onPanoramaReady"
+                  @error="onPanoramaError"
+                />
+
                 <PreviewPane
+                  v-else
                   ref="previewRef"
                   :item="previewItem"
                   :media="media"
@@ -656,11 +744,13 @@
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { baseName, canvasToBlob, loadImage } from "../../../shared/utils/image.js";
 import PreviewPane from "../../../shared/media/PreviewPane.vue";
+import PanoramaViewer from "../../../shared/media/PanoramaViewer.vue";
 import CropEditor from "./editors/CropEditor.vue";
 import ExpandEditor from "./editors/ExpandEditor.vue";
 import SplitEditor from "./editors/SplitEditor.vue";
 import MergeEditor from "./editors/MergeEditor.vue";
 import CurveEditor from "./editors/CurveEditor.vue";
+import SelectBox from "../../../ui/SelectBox.vue";
 import {
   LINE_POINTS,
   DEFAULT_ADJUST,
@@ -770,6 +860,7 @@ const mode = ref("preview");
 const gridMode = ref("split");
 const current = computed(() => props.media[props.index] || null);
 const isImage = computed(() => !!current.value && current.value.kind === "image");
+
 // 文本类工作流的产物：没有素材时预览面板展示全文
 const resultText = computed(() => {
   const node = (graph?.nodes?.value || []).find((item) => item.id === props.nodeId);
@@ -820,6 +911,19 @@ function toggleCompare() {
 
 // ------------------------------------------------------------ 预览图上直接编辑
 const editing = ref(false);
+// 全景查看：等距柱状图（360 全图）的交互查看；进来后主区换成全景 canvas
+const panorama = ref(false);
+const panoramaRef = ref(null);
+// 全景视窗比例：默认 16:9
+const PANO_ASPECTS = [
+  { value: "1:1", label: "1:1" },
+  { value: "4:3", label: "4:3" },
+  { value: "3:4", label: "3:4" },
+  { value: "16:9", label: "16:9" },
+  { value: "21:9", label: "21:9" },
+  { value: "9:16", label: "9:16" },
+];
+const panoAspect = ref("16:9");
 const editTool = ref("brush");
 const editColor = ref("#000000");
 const editSize = ref(24);
@@ -1570,6 +1674,52 @@ async function regenerateGradePreview() {
 
 watch([grading, gradeCurves, () => current.value?.url], scheduleGradePreview);
 watch(gradeAdjust, scheduleGradePreview, { deep: true });
+
+// 全景查看：进出全景前丢掉未应用的编辑态，避免和别的模式打架
+function togglePanorama() {
+  if (!isImage.value) return;
+  if (panorama.value) {
+    panorama.value = false;
+    return;
+  }
+  // 进全景前退出其他编辑模式
+  comparing.value = false;
+  resetMirror();
+  resetGrade();
+  if (editing.value) editing.value = false;
+  panorama.value = true;
+}
+
+function onPanoramaReady() {
+  panoramaExporting.value = false;
+}
+
+function onPanoramaError() {
+  toast.error("全景图加载失败");
+}
+
+const panoramaExporting = ref(false);
+
+// 导出当前视角：截当前全景 canvas 的画面，上传后派生一个新节点
+async function exportPanoramaView() {
+  if (panoramaExporting.value) return;
+  panoramaExporting.value = true;
+  try {
+    const blob = await panoramaRef.value?.exportView();
+    if (!blob) throw new Error("no blob");
+    const old = current.value;
+    const base = baseName(old?.name || "panorama");
+    const name = `${base}_全景视角.png`;
+    const item = await graph?.uploadAsset?.(blob, name);
+    if (!item) throw new Error("upload failed");
+    graph?.spawnDetachedNode?.(props.nodeId, [item]);
+    toast(`已导出为节点：${name}`);
+  } catch {
+    toast.error("导出视角失败，请重试");
+  } finally {
+    panoramaExporting.value = false;
+  }
+}
 
 function toggleGrade() {
   if (grading.value) {
@@ -2431,8 +2581,32 @@ async function onMerge(blob, filename) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: auto;
-  padding-top: 6px;
+}
+
+/* 绘制 / 全景 / 调色 一组：组内间距和下面各组一致 */
+.side-edit-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 镜像 + 全屏：和上面的绘制/全景/调色拉开距离 */
+.side-mirror {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 视频截帧导出：和上面的镜像/全屏拉开距离 */
+.side-frames {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 导出当前视角：和上面的比例框拉开距离（它是这个模式的主操作） */
+.side-action.is-panorama-export {
+  margin-top: 10px;
 }
 
 .side-action {
@@ -2448,6 +2622,23 @@ async function onMerge(blob, filename) {
   color: var(--c-text);
   font-size: 12px;
   cursor: pointer;
+}
+
+/* 全景视窗比例下拉：照搬 CropEditor 的 .ratio-select 样式 */
+.side-aspect {
+  width: 100%;
+}
+
+.ratio-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--c-border-strong);
+  border-radius: 8px;
+  background: var(--c-surface-3);
+  color: var(--c-text);
+  font-size: 12px;
+  outline: none;
 }
 
 .side-action:hover:not(:disabled) {
@@ -2470,6 +2661,14 @@ async function onMerge(blob, filename) {
 /* 绘制中：按钮变成「退出绘制」，用危险色，和右侧其它动作区分开 */
 .side-edit.is-active,
 .side-edit.is-active:hover {
+  color: var(--c-danger);
+  border-color: color-mix(in srgb, var(--c-danger) 70%, transparent);
+  background: color-mix(in srgb, var(--c-danger) 12%, transparent);
+}
+
+/* 全景中：按钮变成「退出全景」，同样用危险色 */
+.side-panorama.is-active,
+.side-panorama.is-active:hover {
   color: var(--c-danger);
   border-color: color-mix(in srgb, var(--c-danger) 70%, transparent);
   background: color-mix(in srgb, var(--c-danger) 12%, transparent);
