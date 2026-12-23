@@ -370,8 +370,8 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
   }
 
   // ---------------------------------------------------------- 分布（Distribute）
-  // 对标 Figma：**首尾固定，中间等间距**。
-  // 固定最左和最右（或最上和最下）两个节点，把中间的按「间隙相等」铺开。
+  // 首尾固定，中间等间距：固定最左和最右（或最上和最下）两个节点，
+  // 把中间的按「间隙相等」铺开
   // 和「对齐」不同：对齐是把边收到同一根线上；分布是在两端之间摊开。
   function distribute(axis) {
     const boxes = nodes.value
@@ -415,7 +415,7 @@ export function useGraphSnap({ flow, nodes, viewport, layoutRevision, boxSelecte
   }
 
   // ---------------------------------------------------------- 整理（Tidy up）
-  // 对标 Figma 的 Tidy up：把散乱的选中节点按「排 / 列」重新摆等距，
+  // 把散乱的选中节点按「排 / 列」重新摆等距，
   // 关键是**保留行结构**——不像「左对齐」那样把多排全挤成一列。
   //
   // 1) 按 y 方向的重叠把节点聚成「排」（y 有重叠 → 同一排）

@@ -92,6 +92,9 @@
         @agent="toggleAgentPanel"
       />
 
+      <!-- 右下角画布缩略图：只画节点轮廓 + 当前视口框，点击跳转 -->
+      <CanvasMinimap />
+
       <!-- Agent 对话面板：由底部工具栏右侧的机器人按钮唤起 -->
       <AgentPanel v-if="agentOpen" @close="closeAgentPanel" />
     </div>
@@ -132,6 +135,7 @@ import PromptNode from "./features/canvas/node/PromptNode.vue";
 import CanvasEdge from "./features/canvas/Edge.vue";
 import CanvasContextMenu from "./features/canvas/CanvasContextMenu.vue";
 import MediaDragGhost from "./features/canvas/MediaDragGhost.vue";
+import CanvasMinimap from "./features/canvas/CanvasMinimap.vue";
 import TabBar from "./features/canvas/TabBar.vue";
 import AlignBar from "./features/canvas/AlignBar.vue";
 import AgentPanel from "./features/agent/AgentPanel.vue";

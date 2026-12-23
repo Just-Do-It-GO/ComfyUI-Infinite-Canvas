@@ -1,7 +1,7 @@
 <template>
   <div class="align-bar">
     <span class="align-count">{{ count }}</span>
-    <!-- 排列（Figma Distribute / Tidy up）：调间距、整理成网格
+    <!-- 排列：调间距、整理成网格
          放左边——批量摆节点时用的最多，最常找的操作放最顺手的位置 -->
     <div class="align-group" title="排列">
       <button
@@ -21,7 +21,7 @@
       </button>
     </div>
     <div class="align-sep" aria-hidden="true" />
-    <!-- 对齐（Figma Align）：把边缘收到同一条基准线上 -->
+    <!-- 对齐：把边缘收到同一条基准线上 -->
     <div class="align-group" title="对齐">
       <button
         v-for="action in alignActions"
@@ -52,7 +52,7 @@ defineProps({
 
 const emit = defineEmits(["align"]);
 
-// 对齐组（Figma Align）
+// 对齐组
 const alignActions = [
   {
     kind: "left",
@@ -92,7 +92,7 @@ const alignActions = [
   },
 ];
 
-// 排列组（Figma Distribute / Tidy up）
+// 排列组
 const arrangeActions = [
   {
     kind: "distribute-horizontal",
