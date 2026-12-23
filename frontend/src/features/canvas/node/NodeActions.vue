@@ -225,7 +225,7 @@
 
               <!-- 对比：自身与上游第一条素材类型一致时显示 -->
               <button
-                v-if="mode === 'preview' && canCompare && !editing"
+                v-if="mode === 'preview' && canCompare && !editing && !panorama"
                 class="side-compare"
                 :class="{ 'is-active': comparing }"
                 type="button"
