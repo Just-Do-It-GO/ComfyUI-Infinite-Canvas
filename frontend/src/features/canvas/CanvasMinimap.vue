@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
   position: absolute;
   right: 16px;
   bottom: 16px;
-  z-index: 6;
+  z-index: 5;
   width: 200px;
   /* 圆角容器要有内边距，否则视口框贴着圆角会被切掉 */
   padding: 6px;

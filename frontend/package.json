@@ -1,7 +1,7 @@
 {
   "name": "comfyui-infinite-canvas-frontend",
   "private": true,
-  "version": "1.5.4",
+  "version": "1.5.5",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "scripts": {
