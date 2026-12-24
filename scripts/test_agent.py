@@ -1561,6 +1561,33 @@ class PromptTests(unittest.TestCase):
         # 画布层的基础说明已挪进内置技能 canvas-basics，这里验还在 system 里的核心段落
         self.assertIn("画布上的对象", messages[0]["content"])
 
+    def test_multi_segment_rules_live_in_skill(self):
+        """多段视频的判断规则写在技能里，prompt 只留指路。
+
+        2026-12-22：prompt 里那一大块（分段 / 挂参考图 / 同场戏 / 多源合成 / 续写断点 /
+        拿不准就问）挪进了 multi-segment 技能——每次请求都发不划算，而且和技能里
+        的策略内容重叠。这里钉住：规则在技能里、prompt 指得到。
+        """
+        from core.agent import skills as skill_mod
+
+        ok, data = skill_mod.read_skill_file("multi-segment", "SKILL.md")
+        self.assertTrue(ok)
+        body = data.get("content") or ""
+        for phrase in ("① 怎么分段", "② 挂哪些参考图", "③ 多张角色图",
+                       "④ 多源汇入", "⑤ 续写断点", "⑥ 判断不了"):
+            self.assertIn(phrase, body)
+        # prompt 里要有指路
+        messages, _media = route_messages._build_messages(
+            [{"role": "user", "text": "你好"}],
+            {"context_turns": 5, "context_tokens": 128},
+            False,
+            None,
+            [],
+        )
+        system = messages[0]["content"]
+        self.assertIn("多段生成串链", system)
+        self.assertIn("load_skill", system)
+
     def test_attach_snapshot_in_place(self):
         route_state._canvas_snapshots["c1"] = {
             "data": {
