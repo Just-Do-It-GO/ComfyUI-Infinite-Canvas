@@ -555,7 +555,11 @@ def sync_once(config=None, notify=True):
 
     # 源目录里删掉的工作流，同步清理 API 副本及其字段配置。
     # 本次扫描有读取失败时跳过删除，避免源目录异常导致误删。
-    if cfg.get("delete_missing", False) and not report["failed"]:
+    if (
+        cfg.get("delete_missing", False)
+        and not report["failed"]
+        and os.path.isdir(source_dir)
+    ):
         source_names = {
             _safe_name(f[:-5])
             for f in os.listdir(source_dir)
@@ -622,7 +626,11 @@ def _worker_loop():
         interval = max(1, min(60, int(cfg.get("interval_sec", 3) or 3)))
         source_dir = detect_source_dir(cfg)
         signature = _source_signature(source_dir)
-        if cfg.get("enabled", True) and signature and signature != _last_signature:
+        if (
+            cfg.get("enabled", True)
+            and signature is not None
+            and signature != _last_signature
+        ):
             try:
                 _last_report = sync_once(cfg)
             except Exception as exc:
