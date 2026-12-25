@@ -112,9 +112,8 @@
 
     <component v-for="dialog in dialogs" :is="dialog.component" :key="dialog.key" />
 
-    <!-- 内嵌 ComfyUI 原生节点图编辑器：保存后自动同步为 API 供画布节点使用 -->
+    <!-- 内嵌 ComfyUI 原生节点图编辑器：常驻并在后台预加载，点开即进编辑，无启动闪屏 -->
     <WorkflowEditorModal
-      v-if="editorTarget"
       :name="editorTarget"
       @close="editorTarget = ''"
     />

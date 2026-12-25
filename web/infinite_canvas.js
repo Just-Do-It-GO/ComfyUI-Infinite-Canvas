@@ -521,6 +521,8 @@ function setupEditorBridge() {
   style.textContent = `
     html, body { height: 100%; overflow: hidden; }
     #vue-app { height: 100% !important; }
+    /* 编辑器 iframe 常驻预加载，隐藏 ComfyUI 启动 logo/loading 页 */
+    #splash-loader { display: none !important; }
     /* 编辑器模式隐藏 ComfyUI 的多工作流标签栏，避免堆积 Unsaved Workflow 标签，
        当前编辑的工作流名称由父页面顶栏显示 */
     .workflow-tabs-container { display: none !important; }

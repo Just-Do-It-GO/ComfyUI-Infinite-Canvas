@@ -1,5 +1,5 @@
 <template>
-  <div class="wfe-overlay" @click.self="emit('close')">
+  <div v-show="visible" class="wfe-overlay" @click.self="emit('close')">
     <section class="wfe-panel">
       <header class="wfe-head">
         <span class="wfe-title">编辑原生工作流 · {{ name }}</span>
@@ -12,7 +12,6 @@
       <div class="wfe-body">
         <div v-if="error" class="wfe-error">{{ error }}</div>
         <iframe
-          v-if="src"
           ref="frameEl"
           class="wfe-frame"
           :src="src"
@@ -25,27 +24,82 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { toast } from "../../shared/useToast.js";
 import { fetchWorkflowUi, saveWorkflowUi } from "../../shared/api/workflows.js";
 
-const props = defineProps({ name: { type: String, required: true } });
+const props = defineProps({ name: { type: String, default: "" } });
 const emit = defineEmits(["close", "saved"]);
 
 const frameEl = ref(null);
-const src = ref("");
-const workflow = ref(null);
-const ready = ref(false);
+// 编辑器 iframe 常驻并在页面初始化时后台预加载一次，
+// 之后开关/切换工作流只通过 postMessage 换图，不再触发 ComfyUI 启动页。
+const src = "/?infinite-canvas-editor=1";
+const editorReady = ref(false);
+const pendingWorkflow = ref(null);
+const loadedName = ref("");
+const loadingWorkflow = ref(false);
 const saving = ref(false);
 const error = ref("");
+
+const visible = computed(() => !!props.name);
+const ready = computed(
+  () => !!props.name && editorReady.value && loadedName.value === props.name
+);
 
 const statusText = computed(() => {
   if (error.value) return "加载失败";
   if (saving.value) return "正在同步到画布…";
-  if (!workflow.value) return "读取工作流…";
+  if (loadingWorkflow.value) return "读取工作流…";
   if (!ready.value) return "正在打开编辑器…";
   return "可直接编辑节点与连线";
 });
+
+function sendLoadWorkflow(name, workflow) {
+  loadedName.value = "";
+  postToEditor({ type: "infinite-canvas:load-workflow", name, workflow });
+}
+
+async function openEditor(name) {
+  error.value = "";
+  loadingWorkflow.value = true;
+  notifyTopTitle(`编辑原生工作流：${name} - ComfyUI`);
+  try {
+    const data = await fetchWorkflowUi(name);
+    if (props.name !== name) return;
+    pendingWorkflow.value = data.workflow;
+    await nextTick();
+    // 隐藏期间 canvas 尺寸可能为 0，显示后让编辑器重算尺寸
+    try {
+      frameEl.value?.contentWindow?.dispatchEvent(new Event("resize"));
+    } catch (_) {}
+    if (editorReady.value) {
+      sendLoadWorkflow(name, data.workflow);
+    }
+  } catch (err) {
+    if (props.name !== name) return;
+    error.value = err.message || "加载工作流失败";
+    toast.error(error.value);
+  } finally {
+    if (props.name === name) loadingWorkflow.value = false;
+  }
+}
+
+watch(
+  () => props.name,
+  (name) => {
+    if (name) {
+      openEditor(name);
+    } else {
+      loadedName.value = "";
+      pendingWorkflow.value = null;
+      error.value = "";
+      loadingWorkflow.value = false;
+      notifyTopTitle("Infinite-Canvas - ComfyUI");
+    }
+  },
+  { immediate: true }
+);
 
 function postToEditor(data) {
   const win = frameEl.value?.contentWindow;
@@ -78,15 +132,13 @@ async function onMessage(event) {
   if (event.source !== frameEl.value?.contentWindow) return;
 
   if (data.type === "infinite-canvas:editor-ready") {
-    if (workflow.value) {
-      postToEditor({
-        type: "infinite-canvas:load-workflow",
-        name: props.name,
-        workflow: workflow.value,
-      });
+    editorReady.value = true;
+    if (props.name && pendingWorkflow.value) {
+      sendLoadWorkflow(props.name, pendingWorkflow.value);
     }
   } else if (data.type === "infinite-canvas:workflow-loaded") {
-    ready.value = true;
+    loadedName.value = data.name || props.name;
+    loadingWorkflow.value = false;
   } else if (data.type === "infinite-canvas:editor-cancel") {
     emit("close");
   } else if (data.type === "infinite-canvas:editor-error") {
@@ -109,17 +161,8 @@ async function onMessage(event) {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   window.addEventListener("message", onMessage);
-  notifyTopTitle(`编辑原生工作流：${props.name} - ComfyUI`);
-  try {
-    const data = await fetchWorkflowUi(props.name);
-    workflow.value = data.workflow;
-    src.value = `/?infinite-canvas-editor=1&t=${Date.now()}`;
-  } catch (err) {
-    error.value = err.message || "加载工作流失败";
-    toast.error(error.value);
-  }
 });
 
 onBeforeUnmount(() => {
