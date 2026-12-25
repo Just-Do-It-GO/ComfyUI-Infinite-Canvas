@@ -481,6 +481,36 @@ function onKeyDown(e) {
 }
 
 // ---- 内嵌原生工作流编辑器模式 ----
+// 锁定浏览器标签标题，避免 ComfyUI 0.50.0 每次 loadGraphData 都新建
+// 「Unsaved Workflow (N).json」临时工作流并把标签标题改成递增编号。
+let titleLockInstalled = false;
+let lockedTitle = "Infinite-Canvas - ComfyUI";
+function installTitleLock() {
+  if (titleLockInstalled) return;
+  titleLockInstalled = true;
+  try {
+    const desc = Object.getOwnPropertyDescriptor(Document.prototype, "title");
+    if (desc && desc.get && desc.set) {
+      Object.defineProperty(document, "title", {
+        configurable: true,
+        get() {
+          return lockedTitle;
+        },
+        set() {
+          // 由 setLockedTitle 统一维护，忽略 ComfyUI 内部对 Unsaved Workflow (N) 的写入
+        },
+      });
+    }
+  } catch (err) {
+    console.warn(LOG, "锁定浏览器标签标题失败", err);
+  }
+  document.title = lockedTitle;
+}
+function setLockedTitle(title) {
+  lockedTitle = title || "Infinite-Canvas - ComfyUI";
+  document.title = lockedTitle;
+}
+
 // 画布侧弹出一个指向 /?infinite-canvas-editor=1 的 iframe，
 // 这里把 ComfyUI 原生节点图编辑器桥接给父页面：加载 UI 工作流、保存并回传。
 function setupEditorBridge() {
@@ -498,6 +528,16 @@ function setupEditorBridge() {
   document.head.appendChild(style);
 
   let editorName = "";
+
+  installTitleLock();
+  const updateEditorTitle = () => {
+    setLockedTitle(
+      editorName
+        ? `编辑原生工作流：${editorName} - ComfyUI`
+        : "编辑原生工作流 - ComfyUI"
+    );
+  };
+  updateEditorTitle();
 
   // 编辑器模式下屏蔽 ComfyUI 启动时的「自动恢复上次工作流 / 加载空白工作流」，
   // 否则该异步加载会覆盖 postMessage 送进来的目标工作流，导致所有卡片都打开同一个。
@@ -613,6 +653,7 @@ function setupEditorBridge() {
     }
     if (data.type !== "infinite-canvas:load-workflow") return;
     editorName = data.name || "";
+    updateEditorTitle();
     let savedDs = null;
     try {
       if (originalLoadGraphData) {
@@ -665,6 +706,16 @@ app.registerExtension({
       return;
     }
     window[READY_FLAG] = true;
+
+    // 顶层标签页固定显示画布名称；打开内嵌编辑器时由画布 iframe 通知切换为当前工作流名
+    installTitleLock();
+    setLockedTitle("Infinite-Canvas - ComfyUI");
+    window.addEventListener("message", (event) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.data?.type === "infinite-canvas:editor-title") {
+        setLockedTitle(event.data.title);
+      }
+    });
 
     injectStyles();
     registerSetting();

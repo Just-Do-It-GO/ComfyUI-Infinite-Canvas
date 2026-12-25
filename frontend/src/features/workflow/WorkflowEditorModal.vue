@@ -55,6 +55,17 @@ function postToEditor(data) {
   win.postMessage(JSON.parse(JSON.stringify(data)), window.location.origin);
 }
 
+function notifyTopTitle(title) {
+  try {
+    window.parent?.postMessage(
+      { type: "infinite-canvas:editor-title", title },
+      window.location.origin
+    );
+  } catch (err) {
+    console.warn("更新浏览器标签标题失败", err);
+  }
+}
+
 function requestSave() {
   if (!ready.value || saving.value) return;
   postToEditor({ type: "infinite-canvas:request-save" });
@@ -100,6 +111,7 @@ async function onMessage(event) {
 
 onMounted(async () => {
   window.addEventListener("message", onMessage);
+  notifyTopTitle(`编辑原生工作流：${props.name} - ComfyUI`);
   try {
     const data = await fetchWorkflowUi(props.name);
     workflow.value = data.workflow;
@@ -112,6 +124,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("message", onMessage);
+  notifyTopTitle("Infinite-Canvas - ComfyUI");
 });
 </script>
 
