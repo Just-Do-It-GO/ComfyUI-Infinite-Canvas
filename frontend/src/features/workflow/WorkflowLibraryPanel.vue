@@ -37,17 +37,38 @@
       </svg>
       <input v-model="keyword" type="text" placeholder="搜索工作流…" />
     </label>
-    <div class="wfl-cats">
+    <div class="wfl-cats-row">
+      <div class="wfl-cats">
+        <button
+          v-for="cat in categories"
+          :key="cat.key"
+          class="wfl-cat"
+          :class="{ 'is-active': category === cat.key }"
+          type="button"
+          @click="category = cat.key"
+        >
+          {{ cat.label }}
+          <span v-if="cat.count" class="wfl-cat-num">{{ cat.count }}</span>
+        </button>
+      </div>
       <button
-        v-for="cat in categories"
-        :key="cat.key"
-        class="wfl-cat"
-        :class="{ 'is-active': category === cat.key }"
+        class="wfl-refresh"
+        :class="{ 'is-spinning': syncing }"
         type="button"
-        @click="category = cat.key"
+        title="立即同步原生工作流目录并刷新列表"
+        :disabled="syncing"
+        @click="refreshWorkflows"
       >
-        {{ cat.label }}
-        <span v-if="cat.count" class="wfl-cat-num">{{ cat.count }}</span>
+        <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+          <path
+            d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
       </button>
     </div>
   </div>
@@ -114,6 +135,7 @@ import { toast } from "../../shared/useToast.js";
 import {
   fetchWorkflows,
   openWorkflowsFolder,
+  runNativeSync,
   setAllWorkflowsEnabled,
   setWorkflowEnabled,
 } from "../../shared/api/workflows.js";
@@ -177,6 +199,30 @@ async function loadWorkflows() {
     toast.error(err.message || "加载工作流失败");
   } finally {
     loading.value = false;
+  }
+}
+
+async function refreshWorkflows() {
+  if (syncing.value) return;
+  syncing.value = true;
+  try {
+    const { report } = await runNativeSync();
+    await loadWorkflows();
+    window.dispatchEvent(new CustomEvent("infinite-canvas:workflows-changed"));
+    const added = (report?.synced || []).length;
+    const removed = (report?.deleted || []).length;
+    const failed = (report?.failed || []).length;
+    if (failed) {
+      toast.error(`同步完成，但有 ${failed} 个工作流转换失败`);
+    } else if (added || removed) {
+      toast(`已刷新工作流：新增/更新 ${added} 个，移除 ${removed} 个`);
+    } else {
+      toast("工作流已是最新");
+    }
+  } catch (err) {
+    toast.error(err.message || "刷新工作流失败");
+  } finally {
+    syncing.value = false;
   }
 }
 
@@ -316,10 +362,48 @@ onBeforeUnmount(() => {
   color: var(--c-muted);
 }
 
+.wfl-cats-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .wfl-cats {
   display: flex;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+.wfl-refresh {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--c-line);
+  border-radius: 7px;
+  background: var(--c-surface-3);
+  color: var(--c-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.wfl-refresh:hover:not(:disabled) {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
+}
+.wfl-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.wfl-refresh.is-spinning svg {
+  animation: wfl-spin 0.7s linear infinite;
+}
+@keyframes wfl-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .wfl-cat {
   display: inline-flex;
