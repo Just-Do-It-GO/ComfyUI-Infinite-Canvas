@@ -40,3 +40,12 @@ hydrateKeymap();
 loadPrefs();
 // 翻译配置 / 开关同样存后端，启动时拉一次
 loadTranslate();
+
+// ComfyUI 宿主页面转发来的后端原生工作流同步事件：
+// 转成画布内部的 CustomEvent，让工作流库 / 节点面板 / 字段缓存一起刷新
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin) return;
+  if (event.data?.type === "infinite-canvas:workflows-changed") {
+    window.dispatchEvent(new CustomEvent("infinite-canvas:workflows-changed"));
+  }
+});

@@ -59,6 +59,11 @@ def _register_routes():
     print(f"[Infinite-Canvas] 工作流目录: {_workflow_dir()}")
     print(f"[Infinite-Canvas] 画布目录: {_canvas_dir()}")
 
+    # 原生工作流 → 画布 API 工作流自动同步（配置见 user/ComfyUI-Infinite-Canvas/native_sync.json）
+    from .core.native_sync import start_native_sync
+
+    start_native_sync()
+
 
 _register_routes()
 

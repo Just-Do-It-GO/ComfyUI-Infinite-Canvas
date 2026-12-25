@@ -138,12 +138,12 @@ export const meta = { key: "workflow", title: "工作流配置", order: 3 };
 </script>
 
 <script setup>
-import { computed, onBeforeUnmount, provide, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, reactive, ref, watch } from "vue";
 import FloatingWindow from "../../../ui/FloatingWindow.vue";
 import WorkflowPreview from "../preview/index.vue";
 import NodeFields from "../preview/NodeFields.vue";
 import Node from "../../canvas/node/Node.vue";
-import { closeDialog, isDialogOpen } from "../../../shared/dialogState.js";
+import { closeDialog, isDialogOpen, openDialog } from "../../../shared/dialogState.js";
 import { withFieldIds } from "../../../shared/useWorkflowFields.js";
 import { isTextType } from "../utils/fieldType.js";
 import { toast } from "../../../shared/useToast.js";
@@ -808,7 +808,32 @@ watch(
   { flush: "post" }
 );
 
+// 从侧边「工作流库」点「编辑工作流」进来：打开配置弹窗并直接定位到指定工作流
+async function onEditWorkflow(event) {
+  const name = event?.detail?.name;
+  if (!name) return;
+  if (!visible.value) openDialog(key);
+  await nextTick();
+  await loadWorkflows();
+  if (workflows.value.some((item) => item.name === name)) {
+    await selectWorkflow(name);
+  }
+}
+
+// 只刷新列表，不重选当前工作流：保存字段时也会派发这个事件，
+// 重选会把正在看的节点预览和参数输入冲掉
+async function onWorkflowsChanged() {
+  if (visible.value) await loadWorkflows();
+}
+
+onMounted(() => {
+  window.addEventListener("infinite-canvas:edit-workflow", onEditWorkflow);
+  window.addEventListener("infinite-canvas:workflows-changed", onWorkflowsChanged);
+});
+
 onBeforeUnmount(() => {
+  window.removeEventListener("infinite-canvas:edit-workflow", onEditWorkflow);
+  window.removeEventListener("infinite-canvas:workflows-changed", onWorkflowsChanged);
   clearRunTimers();
   stageObserver?.disconnect();
   cancelAnimationFrame(measureFrame);

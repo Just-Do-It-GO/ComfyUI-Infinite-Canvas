@@ -19,7 +19,9 @@ from .agent import (
 )
 from .workflows import (
     list_workflows, reorder_workflows, get_workflow, save_workflow, delete_workflow,
-    get_fields, save_fields,
+    get_fields, save_fields, get_workflow_ui, save_workflow_ui,
+    set_workflow_enabled, set_all_workflows_enabled, native_sync_status, native_sync_run,
+    open_workflows_folder,
 )
 from .library import (
     list_assets, asset_thumb, asset_meta, delete_assets, property_tree,
@@ -110,6 +112,13 @@ def register(app):
             web.delete(f"{API_PREFIX}/workflows/{{name}}", delete_workflow),
             web.get(f"{API_PREFIX}/workflows/{{name}}/fields", get_fields),
             web.put(f"{API_PREFIX}/workflows/{{name}}/fields", save_fields),
+            web.get(f"{API_PREFIX}/workflows/{{name}}/ui", get_workflow_ui),
+            web.post(f"{API_PREFIX}/workflows/ui-save", save_workflow_ui),
+            web.put(f"{API_PREFIX}/workflows/{{name}}/enabled", set_workflow_enabled),
+            web.put(f"{API_PREFIX}/workflows-enabled-all", set_all_workflows_enabled),
+            web.get(f"{API_PREFIX}/native-sync/status", native_sync_status),
+            web.post(f"{API_PREFIX}/native-sync/run", native_sync_run),
+            web.post(f"{API_PREFIX}/open-workflows-folder", open_workflows_folder),
             web.get(f"{API_PREFIX}/custom-bg", get_custom_bg),
             web.get(f"{API_PREFIX}/custom-bg/file", custom_bg_file),
             web.post(f"{API_PREFIX}/custom-bg", upload_custom_bg),

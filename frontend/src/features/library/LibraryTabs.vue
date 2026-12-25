@@ -72,6 +72,20 @@
     </button>
     <button
       class="lib-tab"
+      :class="{ 'is-active': panel === 'workflow-library' }"
+      type="button"
+      @click="toggle('workflow-library')"
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
+        <circle cx="4" cy="3.5" r="1.8" stroke="currentColor" stroke-width="1.3" />
+        <circle cx="4" cy="12.5" r="1.8" stroke="currentColor" stroke-width="1.3" />
+        <circle cx="12" cy="8" r="1.8" stroke="currentColor" stroke-width="1.3" />
+        <path d="M4 5.3v5.4M5.8 3.5h2.4a1.8 1.8 0 0 1 1.8 1.8v1M5.8 12.5h2.4a1.8 1.8 0 0 0 1.8-1.8v-1" stroke="currentColor" stroke-width="1.3" />
+      </svg>
+      工作流库
+    </button>
+    <button
+      class="lib-tab"
       :class="{ 'is-active': panel === 'asset' }"
       type="button"
       @click="toggle('asset')"

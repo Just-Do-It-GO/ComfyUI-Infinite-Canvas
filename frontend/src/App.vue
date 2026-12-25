@@ -112,6 +112,13 @@
 
     <component v-for="dialog in dialogs" :is="dialog.component" :key="dialog.key" />
 
+    <!-- 内嵌 ComfyUI 原生节点图编辑器：保存后自动同步为 API 供画布节点使用 -->
+    <WorkflowEditorModal
+      v-if="editorTarget"
+      :name="editorTarget"
+      @close="editorTarget = ''"
+    />
+
     <!-- 全站轻提示：所有「已保存 / 已复制 / 失败」都走这一个出口 -->
     <ToastHost />
 
@@ -140,6 +147,7 @@ import TabBar from "./features/canvas/TabBar.vue";
 import AlignBar from "./features/canvas/AlignBar.vue";
 import AgentPanel from "./features/agent/AgentPanel.vue";
 import LibraryDock from "./features/library/LibraryDock.vue";
+import WorkflowEditorModal from "./features/workflow/WorkflowEditorModal.vue";
 import ToastHost from "./ui/ToastHost.vue";
 import ConfirmHost from "./ui/ConfirmHost.vue";
 import { dialogs } from "./dialogs.js";
@@ -499,14 +507,21 @@ function scheduleSnapshot() {
 
 watch([nodes, edges], scheduleSnapshot, { deep: false });
 
+const editorTarget = ref("");
+function onEditWorkflowNodes(event) {
+  editorTarget.value = event.detail?.name || "";
+}
+
 onMounted(() => {
   window.addEventListener("keydown", onEdgeModeKey);
+  window.addEventListener("infinite-canvas:edit-workflow-nodes", onEditWorkflowNodes);
   reportCanvasSnapshot();
   snapshotTimer = setInterval(reportCanvasSnapshot, 30000);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onEdgeModeKey);
+  window.removeEventListener("infinite-canvas:edit-workflow-nodes", onEditWorkflowNodes);
   clearInterval(snapshotTimer);
   clearTimeout(snapshotDebounce);
 });

@@ -39,6 +39,46 @@ export function deleteWorkflow(name) {
   return workflowRequest(`/workflows/${encodeURIComponent(name)}`, { method: "DELETE" });
 }
 
+export function setWorkflowEnabled(name, enabled) {
+  return workflowRequest(`/workflows/${encodeURIComponent(name)}/enabled`, {
+    method: "PUT",
+    json: { enabled },
+  });
+}
+
+export function fetchWorkflowUi(name) {
+  return workflowRequest(`/workflows/${encodeURIComponent(name)}/ui`);
+}
+
+export function saveWorkflowUi(name, workflow) {
+  return workflowRequest("/workflows/ui-save", {
+    method: "POST",
+    json: { name, workflow },
+  });
+}
+
+export function openWorkflowsFolder() {
+  return workflowRequest("/open-workflows-folder", { method: "POST" });
+}
+
+export function setAllWorkflowsEnabled(enabled) {
+  return workflowRequest("/workflows-enabled-all", {
+    method: "PUT",
+    json: { enabled },
+  });
+}
+
+export function fetchNativeSyncStatus() {
+  return workflowRequest("/native-sync/status");
+}
+
+export function runNativeSync(config) {
+  return workflowRequest("/native-sync/run", {
+    method: "POST",
+    json: config ? { config } : {},
+  });
+}
+
 // 某个节点类型的输入定义（用于参数面板的下拉选项）
 export function fetchNodeInputs(classType) {
   return workflowRequest(`/node-inputs?class_type=${encodeURIComponent(classType)}`);

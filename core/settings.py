@@ -220,6 +220,9 @@ def _clean_agent(raw):
 def _load_settings():
     settings = {
         "workflow_order": [],
+        # 工作流启用状态：{工作流名: bool}，未记录的工作流默认开启。
+        # 关闭后不会出现在画布节点的工作流选择器里，工作流库里仍可重新打开
+        "enabled_workflows": {},
         "fab_position": None,
         "keymap": {"ts": 0, "overrides": {}},
         # AI 助手：多套服务商连接 + 默认模型（见 _clean_agent）
@@ -248,6 +251,13 @@ def _load_settings():
             order = data.get("workflow_order", [])
             if isinstance(order, list):
                 settings["workflow_order"] = [str(name) for name in order if name]
+            enabled = data.get("enabled_workflows")
+            if isinstance(enabled, dict):
+                settings["enabled_workflows"] = {
+                    str(key): bool(value)
+                    for key, value in enabled.items()
+                    if key and isinstance(value, bool)
+                }
             settings["keymap"] = _clean_keymap(data.get("keymap"))
             settings["agent"] = _clean_agent(data.get("agent"))
             settings["agent_instructions"] = str(data.get("agent_instructions") or "")[:20000]
@@ -271,10 +281,16 @@ def _load_settings():
 
 def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=None,
                    custom_bg_adjust=None, mem_pill=None, edge_flow=None, theme=None,
-                   translate=None, agent_instructions=None):
+                   translate=None, agent_instructions=None, enabled_workflows=None):
     settings = _load_settings()
     if workflow_order is not None:
         settings["workflow_order"] = [str(name) for name in workflow_order if name]
+    if enabled_workflows is not None:
+        settings["enabled_workflows"] = {
+            str(key): bool(value)
+            for key, value in (enabled_workflows or {}).items()
+            if key and isinstance(value, bool)
+        }
     if fab_position is not None:
         settings["fab_position"] = fab_position
     if keymap is not None:

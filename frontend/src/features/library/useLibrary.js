@@ -4,7 +4,7 @@ import { createPrompt } from "./api.js";
 
 // 右上角「提示词 / 资产库 / 日志」面板与节点提示词框之间共享的状态
 // 模块级单例：App 挂面板，Node 只需要登记自己能接收提示词
-const panel = ref(null); // "shortcut" | "prompt" | "asset" | "log" | null
+const panel = ref(null); // "shortcut" | "prompt" | "workflow-library" | "asset" | "log" | null
 // 右上角菜单胶囊的开关：和 panel 分开，菜单打开时不占用右侧滑出面板
 const menuOpen = ref(false);
 // 面板打开（选中）的节点各自的写入通道：nodeId -> { insert(text, useCaret), isActive() }

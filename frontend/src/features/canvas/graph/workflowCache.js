@@ -9,7 +9,9 @@ async function loadWorkflowNames(force = false) {
   if (workflowsLoaded && !force) return workflowNames;
   try {
     const data = await fetchWorkflows();
-    workflowNames = (data.workflows || []).map((item) => item.name);
+    workflowNames = (data.workflows || [])
+      .filter((item) => item.enabled !== false)
+      .map((item) => item.name);
   } catch {
     workflowNames = [];
   }

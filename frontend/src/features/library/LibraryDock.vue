@@ -11,6 +11,7 @@
         :class="{
           'is-wide': panel === 'asset',
           'is-shortcut': panel === 'shortcut',
+          'is-workflow': panel === 'workflow-library',
         }"
         @wheel.stop
         @mousedown.stop
@@ -25,6 +26,12 @@
           v-else-if="panel === 'prompt'"
           :pinned="pinned"
           @toggle-pin="pinned = !pinned"
+        />
+        <WorkflowLibraryPanel
+          v-else-if="panel === 'workflow-library'"
+          :pinned="pinned"
+          @toggle-pin="pinned = !pinned"
+          @close="close"
         />
         <AssetPanel
           v-else-if="panel === 'asset'"
@@ -44,6 +51,7 @@ import { toast } from "../../shared/useToast.js";
 import LibraryTabs from "./LibraryTabs.vue";
 import AssetPanel from "./AssetPanel.vue";
 import PromptPanel from "./PromptPanel.vue";
+import WorkflowLibraryPanel from "../workflow/WorkflowLibraryPanel.vue";
 import LogPanel from "./LogPanel.vue";
 import { closePreview } from "./useAssetPreview.js";
 import { useLibrary } from "./useLibrary.js";
@@ -160,6 +168,11 @@ watch(panel, () => closePreview());
    两列要留够说明文字的折行空间，否则会挤出孤字 */
 .library-panel.is-shortcut {
   width: min(720px, 56vw);
+}
+
+/* 工作流库：卡片里要放名称 + 编辑按钮 + 开启开关，比默认面板稍宽 */
+.library-panel.is-workflow {
+  width: min(380px, 36vw);
 }
 
 .dock-enter-from,

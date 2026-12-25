@@ -811,7 +811,9 @@ function workflowOptions(shot) {
 async function loadWorkflowNames() {
   try {
     const data = await fetchWorkflows();
-    workflowNames.value = (data.workflows || []).map((item) => item.name);
+    workflowNames.value = (data.workflows || [])
+      .filter((item) => item.enabled !== false)
+      .map((item) => item.name);
   } catch {
     workflowNames.value = [];
   }

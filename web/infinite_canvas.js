@@ -10,7 +10,7 @@ const LABEL = "Infinite-Canvas";
 // ComfyUI 设置面板里的入口开关（默认显示）
 const SETTING_ID = "InfiniteCanvas.ShowEntry";
 const SETTING_LABEL = "Show Infinite-Canvas Entry";
-// 开机自动进画布开关（默认关闭）
+// 开机自动进画布开关（默认开启）
 const AUTO_ENTER_SETTING_ID = "InfiniteCanvas.AutoEnter";
 const AUTO_ENTER_SETTING_LABEL = "Open Infinite-Canvas on Startup";
 // 本标签页内手动退出过画布的标记：有它就不再自动进
@@ -18,6 +18,8 @@ const AUTO_EXIT_KEY = "infinite-canvas-auto-exited";
 // 入口位置记忆（拖拽后可移动）
 const POS_KEY = "infinite-canvas-fab-pos";
 const POS_API = "/infinite_canvas/api/fab-position";
+// 内嵌原生工作流编辑器模式：由画布弹出的 iframe 以 ?infinite-canvas-editor=1 打开
+const EDITOR_MODE = new URLSearchParams(window.location.search).has("infinite-canvas-editor");
 const BTN_SIZE = 44;
 const EDGE_GAP = 6;
 
@@ -198,9 +200,9 @@ function entryEnabled() {
   return readSetting(SETTING_ID, true);
 }
 
-// 开机自动进画布，默认关闭
+// 开机自动进画布，默认开启
 function autoEnterEnabled() {
-  return readSetting(AUTO_ENTER_SETTING_ID, false);
+  return readSetting(AUTO_ENTER_SETTING_ID, true);
 }
 
 // 悬浮按钮可见性：入口开关打开、或自动进画布打开（夺舍时总得留个手动入口）
@@ -232,7 +234,7 @@ function registerSetting() {
       id: AUTO_ENTER_SETTING_ID,
       name: AUTO_ENTER_SETTING_LABEL,
       type: "boolean",
-      defaultValue: false,
+      defaultValue: true,
       tooltip:
         "打开后每次启动 ComfyUI 自动进入无限画布；手动退出后本标签页内不再自动进入，新开标签页仍会进入",
       onChange(value) {
@@ -478,10 +480,185 @@ function onKeyDown(e) {
   if (e.key === "Escape") closeModal();
 }
 
+// ---- 内嵌原生工作流编辑器模式 ----
+// 画布侧弹出一个指向 /?infinite-canvas-editor=1 的 iframe，
+// 这里把 ComfyUI 原生节点图编辑器桥接给父页面：加载 UI 工作流、保存并回传。
+function setupEditorBridge() {
+  // 标题栏与「关闭 / 保存并应用到画布」按钮由父页面 WorkflowEditorModal 提供，
+  // 这里不再重复注入一层横条，只保留桥接与 Ctrl+S。
+  const style = document.createElement("style");
+  style.id = "infinite-canvas-editor-style";
+  style.textContent = `
+    html, body { height: 100%; overflow: hidden; }
+    #vue-app { height: 100% !important; }
+    /* 编辑器模式隐藏 ComfyUI 的多工作流标签栏，避免堆积 Unsaved Workflow 标签，
+       当前编辑的工作流名称由父页面顶栏显示 */
+    .workflow-tabs-container { display: none !important; }
+  `;
+  document.head.appendChild(style);
+
+  let editorName = "";
+
+  // 编辑器模式下屏蔽 ComfyUI 启动时的「自动恢复上次工作流 / 加载空白工作流」，
+  // 否则该异步加载会覆盖 postMessage 送进来的目标工作流，导致所有卡片都打开同一个。
+  const originalLoadGraphData = typeof app.loadGraphData === "function"
+    ? app.loadGraphData.bind(app)
+    : null;
+  let allowGraphLoad = false;
+  if (originalLoadGraphData) {
+    app.loadGraphData = async (...args) => {
+      if (!allowGraphLoad) return undefined;
+      return originalLoadGraphData(...args);
+    };
+  }
+
+  const post = (data) => {
+    try {
+      window.parent.postMessage(data, window.location.origin);
+    } catch (err) {
+      console.warn(LOG, "回传编辑器消息失败", err);
+    }
+  };
+
+  // 尽量沿用工作流自带的 extra.ds（与原版 ComfyUI 打开时一致的缩放和位置）；
+  // 只有当原视图在当前 iframe 里看不到节点（原环境保存的偏移与节点坐标不匹配）时，
+  // 才按节点包围盒重新适配，避免出现「空白画布」。
+  function fitEditorView(savedDs) {
+    try {
+      const nodes = app.graph?._nodes || [];
+      const ds = app.canvas?.ds;
+      const el = app.canvasEl;
+      if (!nodes.length || !ds || !el) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (!w || !h) return;
+
+      const visibleCount = (scale, offset) =>
+        nodes.filter((node) => {
+          const pos = node.pos || [0, 0];
+          const size = node.size || [0, 0];
+          const cx = (pos[0] + size[0] / 2) * scale + offset[0];
+          const cy = (pos[1] + size[1] / 2) * scale + offset[1];
+          return cx >= 0 && cx <= w && cy >= 0 && cy <= h;
+        }).length;
+
+      if (
+        savedDs &&
+        Number.isFinite(savedDs.scale) &&
+        Array.isArray(savedDs.offset) &&
+        savedDs.offset.length >= 2
+      ) {
+        const scale = Math.min(2, Math.max(0.1, savedDs.scale));
+        const offset = [savedDs.offset[0], savedDs.offset[1]];
+        if (visibleCount(scale, offset) >= Math.min(3, nodes.length)) {
+          ds.scale = scale;
+          ds.offset = offset;
+          app.canvas.setDirty?.(true, true);
+          return;
+        }
+      }
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const node of nodes) {
+        const pos = node.pos || [0, 0];
+        const size = node.size || [0, 0];
+        minX = Math.min(minX, pos[0]);
+        minY = Math.min(minY, pos[1]);
+        maxX = Math.max(maxX, pos[0] + size[0]);
+        maxY = Math.max(maxY, pos[1] + size[1]);
+      }
+      if (!Number.isFinite(minX)) return;
+      const scale = Math.min(
+        (w - 32) / Math.max(1, maxX - minX),
+        (h - 32) / Math.max(1, maxY - minY),
+        1
+      );
+      ds.scale = Math.max(0.1, scale);
+      ds.offset = [16 - minX * ds.scale, 16 - minY * ds.scale];
+      app.canvas.setDirty?.(true, true);
+    } catch (err) {
+      console.warn(LOG, "适配编辑器视图失败", err);
+    }
+  }
+
+  async function save() {
+    try {
+      const graph = app.graph?.serialize?.();
+      if (!graph || !Array.isArray(graph.nodes)) throw new Error("无法读取当前节点图");
+      post({ type: "infinite-canvas:workflow-saved", name: editorName, workflow: graph });
+    } catch (err) {
+      post({ type: "infinite-canvas:editor-error", message: String(err?.message || err) });
+    }
+  }
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        save();
+      }
+    },
+    true
+  );
+
+  window.addEventListener("message", async (event) => {
+    if (event.origin !== window.location.origin || event.source !== window.parent) return;
+    const data = event.data;
+    if (!data) return;
+    if (data.type === "infinite-canvas:request-save") {
+      save();
+      return;
+    }
+    if (data.type !== "infinite-canvas:load-workflow") return;
+    editorName = data.name || "";
+    let savedDs = null;
+    try {
+      if (originalLoadGraphData) {
+        allowGraphLoad = true;
+        try {
+          const payload = { ...data.workflow };
+          savedDs = payload.extra?.ds || null;
+          if (payload.extra && payload.extra.ds) {
+            payload.extra = { ...payload.extra };
+            delete payload.extra.ds;
+          }
+          // restore_view=false：先不恢复视图，由 fitEditorView 判断原视图是否可用
+          await originalLoadGraphData(payload, true, false);
+          // 等待 ComfyUI 的 graphLoadQueue 彻底排空，避免仍在排队的启动恢复覆盖本图
+          if (app.graphLoadQueue) await app.graphLoadQueue;
+        } finally {
+          allowGraphLoad = false;
+        }
+      }
+      // 等两帧让节点与 canvas 尺寸稳定，再恢复原视图（不可见时才适配全图）
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
+      fitEditorView(savedDs);
+      setTimeout(() => fitEditorView(savedDs), 300);
+      post({ type: "infinite-canvas:workflow-loaded", name: editorName });
+    } catch (err) {
+      post({ type: "infinite-canvas:editor-error", message: String(err?.message || err) });
+    }
+  });
+
+  // 稍等 ComfyUI 启动恢复流程走完，再通知父页面加载目标工作流（双保险）
+  setTimeout(() => {
+    post({ type: "infinite-canvas:editor-ready" });
+    console.log(LOG, "内嵌工作流编辑器已就绪");
+  }, 400);
+}
+
 app.registerExtension({
   name: "ComfyUI.InfiniteCanvas",
 
   setup() {
+    if (EDITOR_MODE) {
+      setupEditorBridge();
+      return;
+    }
     // 防止该模块被前端加载两次时注入两个入口
     if (window[READY_FLAG]) {
       console.log(LOG, "已初始化，跳过重复注入");
@@ -492,13 +669,23 @@ app.registerExtension({
     injectStyles();
     registerSetting();
     if (fabVisible()) mountButton();
-    // 开机自动进画布（开关默认关；本标签页手动退出过则跳过）
+    // 开机自动进画布（开关默认开；本标签页手动退出过则跳过）
     maybeAutoEnter();
     document.addEventListener("keydown", onKeyDown);
 
     // 窗口尺寸变化后把按钮拉回可视范围内（保留用户保存的位置，仅本次夹紧）
     window.addEventListener("resize", () => {
       if (buttonEl?.isConnected) applyPosition(currentPosition());
+    });
+
+    // 后端自动同步完原生工作流后，通过 ComfyUI 的 WebSocket 转发给画布 iframe，
+    // 这样已打开的画布不用刷新就能刷新工作流库与各节点的列表
+    app.api?.addEventListener?.("infinite-canvas:workflows-changed", () => {
+      const frame = document.querySelector(`#${MODAL_ID} iframe`);
+      frame?.contentWindow?.postMessage(
+        { type: "infinite-canvas:workflows-changed" },
+        window.location.origin
+      );
     });
 
     // 低频看门狗：前端重渲染把按钮移除时才补回；两个开关都关时不再挂载
