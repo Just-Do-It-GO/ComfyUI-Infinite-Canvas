@@ -55,6 +55,51 @@ def _register_routes():
             "请先在 frontend/ 执行 npm install && npm run build"
         )
 
+    # 编辑器 iframe 首次加载时，ComfyUI 的 #splash-loader 已在 index.html 首帧渲染，
+    # 等扩展 JS 注入 CSS 才会隐藏，因此会闪一下 Comfy logo。
+    # 这里在返回首页 HTML 时直接注入隐藏样式，做到首帧即无启动页。
+    try:
+        from aiohttp import web
+
+        @web.middleware
+        async def _editor_splash_middleware(request, handler):
+            response = await handler(request)
+            if (
+                request.method == "GET"
+                and request.path == "/"
+                and "infinite-canvas-editor" in request.query
+                and isinstance(response, web.FileResponse)
+            ):
+                web_root = getattr(PromptServer.instance, "web_root", None)
+                if web_root:
+                    index_path = os.path.join(web_root, "index.html")
+                    if os.path.isfile(index_path):
+                        with open(index_path, encoding="utf-8") as fh:
+                            html = fh.read()
+                        inject = (
+                            '<style id="infinite-canvas-editor-splash">'
+                            "#splash-loader{display:none!important}"
+                            "</style>"
+                        )
+                        if "</head>" in html:
+                            html = html.replace("</head>", inject + "</head>", 1)
+                            new_response = web.Response(
+                                text=html,
+                                content_type="text/html",
+                                charset="utf-8",
+                            )
+                            new_response.headers["Cache-Control"] = (
+                                "no-store, must-revalidate"
+                            )
+                            new_response.headers["Pragma"] = "no-cache"
+                            new_response.headers["Expires"] = "0"
+                            response = new_response
+            return response
+
+        app.middlewares.append(_editor_splash_middleware)
+    except Exception as exc:
+        print(f"[Infinite-Canvas] 编辑器首帧 splash 隐藏未启用: {exc}")
+
     register_routes(app)
     print(f"[Infinite-Canvas] 工作流目录: {_workflow_dir()}")
     print(f"[Infinite-Canvas] 画布目录: {_canvas_dir()}")
