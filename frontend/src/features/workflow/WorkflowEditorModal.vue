@@ -12,6 +12,7 @@
       <div class="wfe-body">
         <div v-if="error" class="wfe-error">{{ error }}</div>
         <iframe
+          v-if="src"
           ref="frameEl"
           class="wfe-frame"
           :src="src"
@@ -32,9 +33,9 @@ const props = defineProps({ name: { type: String, default: "" } });
 const emit = defineEmits(["close", "saved"]);
 
 const frameEl = ref(null);
-// 编辑器 iframe 常驻并在页面初始化时后台预加载一次，
-// 之后开关/切换工作流只通过 postMessage 换图，不再触发 ComfyUI 启动页。
-const src = "/?infinite-canvas-editor=1";
+// 编辑器 iframe 懒加载：画布页面打开时不后台预加载第二套 ComfyUI 前端，
+// 首次点「编辑原生工作流」才创建并常驻复用，之后开关/切换只通过 postMessage 换图。
+const src = ref("");
 const editorReady = ref(false);
 const pendingWorkflow = ref(null);
 const loadedName = ref("");
@@ -64,6 +65,7 @@ async function openEditor(name) {
   error.value = "";
   loadingWorkflow.value = true;
   notifyTopTitle(`编辑原生工作流：${name} - ComfyUI`);
+  if (!src.value) src.value = "/?infinite-canvas-editor=1";
   try {
     const data = await fetchWorkflowUi(name);
     if (props.name !== name) return;
