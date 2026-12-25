@@ -350,14 +350,32 @@ def _preview_node_ids(workflow):
 
 
 def _save_fields(name, fields):
-    if not fields:
-        path = _fields_path(name)
-        if os.path.isfile(path):
-            os.remove(path)
-        return
+    """保存字段配置，同时记录用户主动关闭的自动推断字段。
+
+    后台原生同步器每 3 秒按 API 工作流推断默认字段并增量合并；若不记录
+    用户删掉的字段，下次扫描就会把它们重新加回来。这里把「自动推断中未保留」
+    的字段写入 removed 黑名单，同步器据此跳过。
+    """
+    from .native_sync import auto_fields_of
+
+    workflow = _read_workflow(name)
+    inferred = auto_fields_of(workflow) if workflow else []
+    kept = {
+        (str(item.get("nodeId") or ""), str(item.get("key") or ""))
+        for item in fields
+        if isinstance(item, dict)
+    }
+    removed = sorted({
+        "{}:{}".format(str(item.get("nodeId") or ""), str(item.get("key") or ""))
+        for item in inferred
+        if (str(item.get("nodeId") or ""), str(item.get("key") or "")) not in kept
+    })
+    payload = {"fields": fields}
+    if removed:
+        payload["removed"] = removed
     os.makedirs(_workflow_dir(), exist_ok=True)
     with open(_fields_path(name), "w", encoding="utf-8") as handle:
-        json.dump({"fields": fields}, handle, ensure_ascii=False, indent=2)
+        json.dump(payload, handle, ensure_ascii=False, indent=2)
 
 
 def _delete_fields(name):

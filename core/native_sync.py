@@ -482,11 +482,12 @@ def _write_if_changed(path, content):
     return True
 
 
-def _merge_auto_fields(existing, inferred):
+def _merge_auto_fields(existing, inferred, removed=None):
     """保留已有字段配置，只追加新出现的自动推断字段。
 
     返回 (合并后的字段列表, 是否发生追加)。已有字段的顺序/类型/标签/primary
     一律不动，避免覆盖用户在画布「字段」界面里的手工配置。
+    removed 是用户主动删除过的 (nodeId, key) 集合，这些字段不再自动追加。
     """
     if not inferred:
         return existing, False
@@ -495,11 +496,12 @@ def _merge_auto_fields(existing, inferred):
         (str(item.get("nodeId") or ""), str(item.get("key") or ""))
         for item in existing
     }
+    removed = set(removed or ())
     has_primary = any(item.get("primary") for item in existing)
     additions = []
     for field in inferred:
         ident = (str(field.get("nodeId") or ""), str(field.get("key") or ""))
-        if ident in seen:
+        if ident in seen or ident in removed:
             continue
         seen.add(ident)
         item = dict(field)
@@ -560,23 +562,40 @@ def sync_once(config=None, notify=True):
         if cfg.get("auto_fields", True):
             inferred = auto_fields_of(api)
             if os.path.isfile(fields_path):
-                try:
-                    with open(fields_path, "r", encoding="utf-8") as handle:
-                        saved = json.load(handle)
+                # 已有字段配置只在 API 工作流真的变化时合并，避免每 3 秒
+                # 无条件重推断把用户刚删掉的字段又加回来。
+                if changed:
+                    try:
+                        with open(fields_path, "r", encoding="utf-8") as handle:
+                            saved = json.load(handle)
+                    except Exception:
+                        saved = {}
                     current = saved.get("fields") if isinstance(saved, dict) else None
                     current = (
                         [item for item in current if isinstance(item, dict)]
                         if isinstance(current, list)
                         else []
                     )
-                except Exception:
-                    current = []
-                merged, added = _merge_auto_fields(current, inferred)
-                if added:
-                    fields_changed = _write_if_changed(
-                        fields_path,
-                        json.dumps({"fields": merged}, ensure_ascii=False, indent=2),
-                    )
+                    removed = set()
+                    raw_removed = saved.get("removed") if isinstance(saved, dict) else None
+                    if isinstance(raw_removed, list):
+                        for entry in raw_removed:
+                            if isinstance(entry, str) and ":" in entry:
+                                node_id, key = entry.split(":", 1)
+                                removed.add((node_id, key))
+                            elif isinstance(entry, dict):
+                                removed.add(
+                                    (str(entry.get("nodeId") or ""), str(entry.get("key") or ""))
+                                )
+                    merged, added = _merge_auto_fields(current, inferred, removed)
+                    if added:
+                        payload = {"fields": merged}
+                        if raw_removed:
+                            payload["removed"] = raw_removed
+                        fields_changed = _write_if_changed(
+                            fields_path,
+                            json.dumps(payload, ensure_ascii=False, indent=2),
+                        )
             elif inferred:
                 fields_changed = _write_if_changed(
                     fields_path,
