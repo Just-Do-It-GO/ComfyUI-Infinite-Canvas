@@ -257,7 +257,37 @@ class _GraphConverter:
         self.muted_ids = {
             nid for nid, node in self.nodes.items() if node.get("mode") == 2
         }
+        # mode == 4 (BYPASS) 的节点同样不能写进 API prompt：
+        # API 格式没有 bypass 概念，只要节点存在就必须有对应 class_type，
+        # 否则未安装的注释/占位节点会导致「Node 'xxx' not found」。
+        self.bypass_ids = {
+            nid for nid, node in self.nodes.items() if node.get("mode") == 4
+        }
         self.warnings = []
+
+    def _resolve_bypass_origin(self, origin, slot):
+        """穿透 bypass 链，把输出 slot 映射到真正的上游 (node_id, slot)。"""
+        seen = set()
+        for _ in range(8):
+            if origin in seen or origin in self.muted_ids:
+                return None
+            seen.add(origin)
+            if origin not in self.bypass_ids:
+                return (origin, slot)
+            bypass = self.bypass_ids and self.nodes.get(origin) or {}
+            connected = [
+                spec.get("link")
+                for spec in (bypass.get("inputs") or [])
+                if isinstance(spec, dict) and spec.get("link") is not None
+            ]
+            if slot >= len(connected):
+                return None
+            link = self.links.get(connected[slot])
+            if not link:
+                return None
+            origin = str(link.get("origin_id"))
+            slot = link.get("origin_slot", 0)
+        return None
 
     def convert(self, input_overrides=None, boundary_input_id=None, boundary_input_map=None):
         """input_overrides: {(None, 输入名): 值}，用于把子图实例输入注入内部连线"""
@@ -267,7 +297,7 @@ class _GraphConverter:
         # 第一遍先展开所有子图实例：下游节点可能排在子图实例前面，
         # 必须先把 (实例节点id, 输出slot) -> 内部输出 的映射建好
         for nid, node in self.nodes.items():
-            if nid == str(boundary_input_id) or nid in self.muted_ids:
+            if nid == str(boundary_input_id) or nid in self.muted_ids or nid in self.bypass_ids:
                 continue
             if str(node.get("type") or "") in self.subgraphs:
                 result.update(
@@ -283,12 +313,10 @@ class _GraphConverter:
 
         # 第二遍转换普通节点
         for nid, node in self.nodes.items():
-            if nid == str(boundary_input_id) or nid in self.muted_ids:
+            if nid == str(boundary_input_id) or nid in self.muted_ids or nid in self.bypass_ids:
                 continue
             if str(node.get("type") or "") in self.subgraphs:
                 continue
-            if node.get("mode") == 4:
-                self.warnings.append(f"{self.prefix}{nid}: bypass 节点按原样转换")
             api_node = self._convert_node(
                 nid, node, overrides, boundary_input_id, boundary_input_map
             )
@@ -307,6 +335,11 @@ class _GraphConverter:
             return overrides.get((None, name)) if name else None
         if origin in self.muted_ids:
             return None
+        if origin in self.bypass_ids:
+            resolved = self._resolve_bypass_origin(origin, slot)
+            if resolved is None:
+                return None
+            origin, slot = resolved
         if (origin, slot) in self.subgraph_outputs:
             return self.subgraph_outputs[(origin, slot)]
         return [self.prefix + origin, slot]
@@ -397,10 +430,11 @@ class _GraphConverter:
             for link_id in output_def.get("linkIds") or []:
                 link = inner.links.get(link_id)
                 if link:
-                    linked = [
-                        inner_prefix + str(link.get("origin_id")),
-                        link.get("origin_slot", 0),
-                    ]
+                    origin = str(link.get("origin_id"))
+                    origin_slot = link.get("origin_slot", 0)
+                    resolved = inner._resolve_bypass_origin(origin, origin_slot)
+                    if resolved is not None:
+                        linked = [inner_prefix + resolved[0], resolved[1]]
                     break
             outputs.append(linked)
         for slot, linked in enumerate(outputs):
