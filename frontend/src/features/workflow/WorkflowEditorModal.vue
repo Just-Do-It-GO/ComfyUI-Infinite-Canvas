@@ -43,6 +43,24 @@ const loadingWorkflow = ref(false);
 const saving = ref(false);
 const error = ref("");
 
+let readyTimer = null;
+function clearReadyTimer() {
+  if (readyTimer) {
+    clearTimeout(readyTimer);
+    readyTimer = null;
+  }
+}
+function startReadyTimer() {
+  clearReadyTimer();
+  readyTimer = setTimeout(() => {
+    if (!editorReady.value && props.name) {
+      error.value = "原生编辑器加载超时，请关闭后重试";
+      loadingWorkflow.value = false;
+      toast.error(error.value);
+    }
+  }, 15000);
+}
+
 const visible = computed(() => !!props.name);
 const ready = computed(
   () => !!props.name && editorReady.value && loadedName.value === props.name
@@ -65,7 +83,10 @@ async function openEditor(name) {
   error.value = "";
   loadingWorkflow.value = true;
   notifyTopTitle(`编辑原生工作流：${name} - ComfyUI`);
-  if (!src.value) src.value = "/?infinite-canvas-editor=1";
+  if (!src.value) {
+    src.value = "/?infinite-canvas-editor=1";
+    startReadyTimer();
+  }
   try {
     const data = await fetchWorkflowUi(name);
     if (props.name !== name) return;
@@ -93,6 +114,7 @@ watch(
     if (name) {
       openEditor(name);
     } else {
+      clearReadyTimer();
       loadedName.value = "";
       pendingWorkflow.value = null;
       error.value = "";
@@ -134,6 +156,7 @@ async function onMessage(event) {
   if (event.source !== frameEl.value?.contentWindow) return;
 
   if (data.type === "infinite-canvas:editor-ready") {
+    clearReadyTimer();
     editorReady.value = true;
     if (props.name && pendingWorkflow.value) {
       sendLoadWorkflow(props.name, pendingWorkflow.value);
@@ -147,12 +170,15 @@ async function onMessage(event) {
     error.value = data.message || "编辑器出错";
     toast.error(error.value);
   } else if (data.type === "infinite-canvas:workflow-saved") {
+    // 编辑器可能仍在保存上一个工作流，回传名字与当前目标不一致时直接忽略
+    if (data.name && data.name !== props.name) return;
+    const targetName = data.name || props.name;
     saving.value = true;
     try {
-      await saveWorkflowUi(props.name, data.workflow);
-      toast(`已保存「${props.name}」，画布已可用`);
+      await saveWorkflowUi(targetName, data.workflow);
+      toast(`已保存「${targetName}」，画布已可用`);
       window.dispatchEvent(new CustomEvent("infinite-canvas:workflows-changed"));
-      emit("saved", props.name);
+      emit("saved", targetName);
       emit("close");
     } catch (err) {
       error.value = err.message || "保存失败";
@@ -168,6 +194,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  clearReadyTimer();
   window.removeEventListener("message", onMessage);
   notifyTopTitle("Infinite-Canvas - ComfyUI");
 });

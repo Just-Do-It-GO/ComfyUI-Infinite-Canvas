@@ -11,7 +11,8 @@
     3. 内容有变化时写入插件工作流目录；没有字段配置时按 autoFields 规则自动生成
     4. 启动时全量同步一次，之后后台线程按 mtime 增量同步
 
-不改动任何现有代码逻辑，新增文件 + __init__.py / routes 各挂一处。
+集成点：__init__.py 启动后台线程、routes/ 暴露手动同步与配置接口、
+core/workflows.py 记录用户删除的自动字段。
 """
 
 import json
@@ -73,6 +74,19 @@ def _default_config():
     }
 
 
+def _normalize_config(cfg):
+    """把配置归一化为合法类型/范围，避免非法值让后台同步线程崩溃。"""
+    cfg["enabled"] = bool(cfg.get("enabled", True))
+    cfg["auto_fields"] = bool(cfg.get("auto_fields", True))
+    cfg["delete_missing"] = bool(cfg.get("delete_missing", False))
+    cfg["source_dir"] = str(cfg.get("source_dir") or "")
+    try:
+        cfg["interval_sec"] = max(1, min(60, int(cfg.get("interval_sec", 3) or 3)))
+    except (TypeError, ValueError):
+        cfg["interval_sec"] = 3
+    return cfg
+
+
 def load_config():
     cfg = _default_config()
     path = _config_path()
@@ -84,7 +98,7 @@ def load_config():
                 cfg.update({k: v for k, v in saved.items() if k in cfg})
         except Exception:
             pass
-    return cfg
+    return _normalize_config(cfg)
 
 
 def save_config(updates):
@@ -92,6 +106,7 @@ def save_config(updates):
     for key in _default_config():
         if key in updates:
             cfg[key] = updates[key]
+    cfg = _normalize_config(cfg)
     os.makedirs(_data_dir(), exist_ok=True)
     with open(_config_path(), "w", encoding="utf-8") as handle:
         json.dump(cfg, handle, ensure_ascii=False, indent=2)
@@ -274,7 +289,7 @@ class _GraphConverter:
             seen.add(origin)
             if origin not in self.bypass_ids:
                 return (origin, slot)
-            bypass = self.bypass_ids and self.nodes.get(origin) or {}
+            bypass = self.nodes.get(origin) or {}
             connected = [
                 spec.get("link")
                 for spec in (bypass.get("inputs") or [])
@@ -467,8 +482,36 @@ def ui_workflow_to_api(data):
 # ---------------------------------------------------------------------------
 
 
+def _backup_before_delete(target_dir, filenames):
+    """删除前把 API 副本与字段配置移入备份目录，避免误删不可恢复。"""
+    if not filenames:
+        return ""
+    import shutil
+
+    trash_root = os.path.join(_data_dir(), "_trash")
+    stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 100000000:08d}"
+    backup_dir = os.path.join(trash_root, stamp)
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        for filename in filenames:
+            src = os.path.join(target_dir, filename)
+            if os.path.isfile(src):
+                os.replace(src, os.path.join(backup_dir, filename))
+        # 只保留最近 10 份备份，避免长期堆积
+        old = sorted(
+            d for d in os.listdir(trash_root)
+            if os.path.isdir(os.path.join(trash_root, d))
+        )
+        for name in old[:-10]:
+            shutil.rmtree(os.path.join(trash_root, name), ignore_errors=True)
+        return backup_dir
+    except Exception as exc:
+        print(f"[Infinite-Canvas] 备份待删除工作流失败，已跳过删除: {exc}")
+        return ""
+
+
 def _write_if_changed(path, content):
-    """内容一致时跳过写盘，避免无谓的 mtime 变化触发前端刷新"""
+    """内容一致时跳过写盘；有变化则原子替换，避免半截写入损坏工作流"""
     if os.path.isfile(path):
         try:
             with open(path, "r", encoding="utf-8") as handle:
@@ -477,8 +520,19 @@ def _write_if_changed(path, content):
         except Exception:
             pass
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(content)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
     return True
 
 
@@ -607,34 +661,41 @@ def sync_once(config=None, notify=True):
             report["skipped"] += 1
 
     # 源目录里删掉的工作流，同步清理 API 副本及其字段配置。
-    # 本次扫描有读取失败时跳过删除，避免源目录异常导致误删。
+    # 本次扫描有读取失败时跳过删除；删除前先移入备份目录，避免误删不可恢复。
     if (
         cfg.get("delete_missing", False)
         and not report["failed"]
         and os.path.isdir(source_dir)
     ):
-        source_names = {
-            _safe_name(f[:-5])
-            for f in os.listdir(source_dir)
-            if f.lower().endswith(".json")
-            and not f.startswith(".")
-            and not f.lower().endswith(".fields.json")
-        }
-        for filename in os.listdir(target_dir):
-            if not filename.lower().endswith(".json"):
-                continue
-            if filename.lower().endswith(".fields.json"):
-                continue
-            name = filename[:-5]
-            if name not in source_names:
-                try:
-                    os.remove(os.path.join(target_dir, filename))
-                    fields = os.path.join(target_dir, f"{name}.fields.json")
-                    if os.path.isfile(fields):
-                        os.remove(fields)
-                    report["deleted"].append(name)
-                except Exception:
-                    pass
+        source_abs = os.path.normcase(os.path.abspath(source_dir))
+        target_abs = os.path.normcase(os.path.abspath(target_dir))
+        if source_abs == target_abs or target_abs.startswith(source_abs + os.sep):
+            print("[Infinite-Canvas] 源目录与 API 目录重叠，跳过删除同步")
+        else:
+            source_names = {
+                _safe_name(f[:-5])
+                for f in os.listdir(source_dir)
+                if f.lower().endswith(".json")
+                and not f.startswith(".")
+                and not f.lower().endswith(".fields.json")
+            }
+            to_delete = []
+            for filename in sorted(os.listdir(target_dir)):
+                if not filename.lower().endswith(".json"):
+                    continue
+                if filename.lower().endswith(".fields.json"):
+                    continue
+                name = filename[:-5]
+                if name not in source_names:
+                    to_delete.append(filename)
+                    fields = f"{name}.fields.json"
+                    if os.path.isfile(os.path.join(target_dir, fields)):
+                        to_delete.append(fields)
+            if to_delete:
+                backup_dir = _backup_before_delete(target_dir, to_delete)
+                if backup_dir:
+                    report["deleted"].extend(f[:-5] for f in to_delete if not f.endswith(".fields.json"))
+                    print(f"[Infinite-Canvas] 已清理 {len(report['deleted'])} 个 API 副本，备份至 {backup_dir}")
 
     if (report["synced"] or report["deleted"]) and notify:
         try:
@@ -666,7 +727,7 @@ def _source_signature(source_dir):
         path = os.path.join(source_dir, filename)
         try:
             stat = os.stat(path)
-            entries.append((filename, stat.st_mtime_ns, stat.st_size))
+            entries.append((filename, stat.st_mtime_ns, stat.st_size, stat.st_ino))
         except Exception:
             pass
     return tuple(entries)
@@ -675,20 +736,33 @@ def _source_signature(source_dir):
 def _worker_loop():
     global _last_report, _last_signature
     while not _stop_event.is_set():
-        cfg = load_config()
-        interval = max(1, min(60, int(cfg.get("interval_sec", 3) or 3)))
-        source_dir = detect_source_dir(cfg)
-        signature = _source_signature(source_dir)
-        if (
-            cfg.get("enabled", True)
-            and signature is not None
-            and signature != _last_signature
-        ):
-            try:
-                _last_report = sync_once(cfg)
-            except Exception as exc:
-                _last_report = {"synced": [], "failed": [{"name": "*", "error": str(exc)}]}
-            _last_signature = signature
+        interval = 3
+        try:
+            cfg = load_config()
+            interval = cfg["interval_sec"]
+            source_dir = detect_source_dir(cfg)
+            signature = _source_signature(source_dir)
+            if (
+                cfg.get("enabled", True)
+                and signature is not None
+                and signature != _last_signature
+            ):
+                try:
+                    _last_report = sync_once(cfg)
+                    _last_signature = signature
+                except Exception as exc:
+                    _last_report = {
+                        "synced": [], "deleted": [], "failed": [{"name": "*", "error": str(exc)}],
+                        "skipped": 0,
+                    }
+                    # 同步失败时保留空签名，下一轮自动重试，避免卡死在「已同步」
+                    _last_signature = None
+        except Exception as exc:
+            _last_report = {
+                "synced": [], "deleted": [], "failed": [{"name": "*", "error": str(exc)}],
+                "skipped": 0,
+            }
+            _last_signature = None
         _stop_event.wait(interval)
 
 
@@ -699,18 +773,24 @@ def start_native_sync():
         return
     _stop_event.clear()
     cfg = load_config()
-    _last_signature = _source_signature(detect_source_dir(cfg))
-    _worker = threading.Thread(target=_worker_loop, name="infinite-canvas-native-sync", daemon=True)
-    _worker.start()
+    # 先做一次全量同步，成功后再记录签名并启动轮询线程；
+    # 首次失败则留空签名，交给后台线程重试。
     try:
         _last_report = sync_once(cfg)
+        _last_signature = _source_signature(detect_source_dir(cfg))
         print(
             f"[Infinite-Canvas] 原生工作流同步: 源={_last_report['source_dir'] or '未找到'} "
             f"新增/更新={len(_last_report['synced'])} 失败={len(_last_report['failed'])}"
         )
     except Exception as exc:
-        _last_report = {"synced": [], "failed": [{"name": "*", "error": str(exc)}]}
+        _last_report = {
+            "synced": [], "deleted": [], "failed": [{"name": "*", "error": str(exc)}],
+            "skipped": 0,
+        }
+        _last_signature = None
         print(f"[Infinite-Canvas] 原生工作流首次同步异常: {exc}")
+    _worker = threading.Thread(target=_worker_loop, name="infinite-canvas-native-sync", daemon=True)
+    _worker.start()
 
 
 def stop_native_sync():

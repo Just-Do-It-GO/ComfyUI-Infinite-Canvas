@@ -20,10 +20,10 @@ export function fetchWorkflowFields(name) {
   return workflowRequest(`/workflows/${encodeURIComponent(name)}/fields`);
 }
 
-export function saveWorkflowFields(name, fields) {
+export function saveWorkflowFields(name, fields, reset = false) {
   return workflowRequest(`/workflows/${encodeURIComponent(name)}/fields`, {
     method: "PUT",
-    json: { fields },
+    json: reset ? { fields, reset: true } : { fields },
   });
 }
 

@@ -53,9 +53,18 @@
               class="wf-save"
               type="button"
               :disabled="!fieldsDirty"
-              @click="saveFields"
+              @click="saveFields(false)"
             >
               保存配置
+            </button>
+            <button
+              v-if="currentName"
+              class="wf-reset"
+              type="button"
+              title="清空已删除字段的记录，恢复自动推断的默认字段"
+              @click="saveFields(true)"
+            >
+              恢复默认字段
             </button>
             <button v-if="currentName" class="wf-danger" type="button" @click="removeWorkflow">
               删除
@@ -456,13 +465,13 @@ function openNodeFields(nodeId) {
   inspecting.value = String(nodeId);
 }
 
-async function saveFields() {
+async function saveFields(reset = false) {
   if (!currentName.value) return;
   try {
-    const data = await saveWorkflowFields(currentName.value, fields.value);
+    const data = await saveWorkflowFields(currentName.value, fields.value, reset);
     fields.value = data.fields || [];
     fieldsDirty.value = false;
-    toast("配置已保存");
+    toast(reset ? "已恢复默认字段" : "配置已保存");
     // 通知画布：字段定义变了，缓存作废、开着的节点面板重新拉一次
     window.dispatchEvent(new CustomEvent("infinite-canvas:workflows-changed"));
   } catch (err) {
@@ -1151,5 +1160,21 @@ function close() {
 .wf-save:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.wf-reset {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: 7px;
+  background: var(--c-surface-3);
+  color: var(--c-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.wf-reset:hover {
+  border-color: var(--c-accent);
+  color: var(--c-accent);
 }
 </style>

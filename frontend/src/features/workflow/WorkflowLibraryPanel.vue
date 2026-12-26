@@ -190,15 +190,21 @@ const filtered = computed(() => {
 
 const enabledCount = computed(() => workflows.value.filter((item) => item.enabled === true).length);
 
+let listSeq = 0;
+let changedTimer = null;
+
 async function loadWorkflows() {
+  const seq = ++listSeq;
   loading.value = true;
   try {
     const data = await fetchWorkflows();
+    if (seq !== listSeq) return;
     workflows.value = data.workflows || [];
   } catch (err) {
+    if (seq !== listSeq) return;
     toast.error(err.message || "加载工作流失败");
   } finally {
-    loading.value = false;
+    if (seq === listSeq) loading.value = false;
   }
 }
 
@@ -273,7 +279,12 @@ async function openFolder() {
 }
 
 function onWorkflowsChanged() {
-  loadWorkflows();
+  // 后台同步通知与本地操作可能连续触发，防抖并丢弃过期响应
+  if (changedTimer) clearTimeout(changedTimer);
+  changedTimer = setTimeout(() => {
+    changedTimer = null;
+    loadWorkflows();
+  }, 150);
 }
 
 onMounted(() => {
@@ -282,6 +293,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (changedTimer) clearTimeout(changedTimer);
   window.removeEventListener("infinite-canvas:workflows-changed", onWorkflowsChanged);
 });
 </script>

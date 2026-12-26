@@ -111,6 +111,8 @@ function injectStyles() {
 
 function openModal() {
   const overlay = document.getElementById(MODAL_ID) || buildModal();
+  installTitleLock();
+  setLockedTitle("Infinite-Canvas - ComfyUI");
   overlay.classList.add("ic-open");
   const frame = overlay.querySelector(".ic-frame");
   resolvePageUrl().then((url) => {
@@ -124,6 +126,7 @@ function closeModal() {
   if (!overlay) return;
   // 用户主动退出画布时记下来：本标签页内刷新也不再自动进画布
   setAutoExitFlag();
+  unlockTitle();
   overlay.classList.remove("ic-open");
   const frame = overlay.querySelector(".ic-frame");
   if (frame) frame.src = "about:blank";
@@ -484,13 +487,17 @@ function onKeyDown(e) {
 // 锁定浏览器标签标题，避免 ComfyUI 0.50.0 每次 loadGraphData 都新建
 // 「Unsaved Workflow (N).json」临时工作流并把标签标题改成递增编号。
 let titleLockInstalled = false;
+let titleOriginalDescriptor = null;
 let lockedTitle = "Infinite-Canvas - ComfyUI";
 function installTitleLock() {
   if (titleLockInstalled) return;
   titleLockInstalled = true;
   try {
-    const desc = Object.getOwnPropertyDescriptor(Document.prototype, "title");
+    const desc =
+      Object.getOwnPropertyDescriptor(Document.prototype, "title")
+      || Object.getOwnPropertyDescriptor(document, "title");
     if (desc && desc.get && desc.set) {
+      titleOriginalDescriptor = desc;
       Object.defineProperty(document, "title", {
         configurable: true,
         get() {
@@ -505,6 +512,16 @@ function installTitleLock() {
     console.warn(LOG, "锁定浏览器标签标题失败", err);
   }
   document.title = lockedTitle;
+}
+function unlockTitle() {
+  if (!titleLockInstalled) return;
+  titleLockInstalled = false;
+  if (titleOriginalDescriptor) {
+    try {
+      Object.defineProperty(document, "title", titleOriginalDescriptor);
+    } catch (_) {}
+    titleOriginalDescriptor = null;
+  }
 }
 function setLockedTitle(title) {
   lockedTitle = title || "Infinite-Canvas - ComfyUI";
@@ -521,7 +538,7 @@ function setupEditorBridge() {
   style.textContent = `
     html, body { height: 100%; overflow: hidden; }
     #vue-app { height: 100% !important; }
-    /* 编辑器 iframe 常驻预加载，隐藏 ComfyUI 启动 logo/loading 页 */
+    /* 编辑器 iframe 首帧隐藏 ComfyUI 启动 logo/loading 页 */
     #splash-loader { display: none !important; }
     /* 编辑器模式隐藏 ComfyUI 的多工作流标签栏，避免堆积 Unsaved Workflow 标签，
        当前编辑的工作流名称由父页面顶栏显示 */
@@ -530,6 +547,8 @@ function setupEditorBridge() {
   document.head.appendChild(style);
 
   let editorName = "";
+  let fitTimer = null;
+  let loadToken = 0;
 
   installTitleLock();
   const updateEditorTitle = () => {
@@ -654,6 +673,11 @@ function setupEditorBridge() {
       return;
     }
     if (data.type !== "infinite-canvas:load-workflow") return;
+    const token = ++loadToken;
+    if (fitTimer) {
+      clearTimeout(fitTimer);
+      fitTimer = null;
+    }
     editorName = data.name || "";
     updateEditorTitle();
     let savedDs = null;
@@ -679,10 +703,15 @@ function setupEditorBridge() {
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve))
       );
+      if (token !== loadToken) return;
       fitEditorView(savedDs);
-      setTimeout(() => fitEditorView(savedDs), 300);
+      fitTimer = setTimeout(() => {
+        fitTimer = null;
+        if (token === loadToken) fitEditorView(savedDs);
+      }, 300);
       post({ type: "infinite-canvas:workflow-loaded", name: editorName });
     } catch (err) {
+      if (token !== loadToken) return;
       post({ type: "infinite-canvas:editor-error", message: String(err?.message || err) });
     }
   });

@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 from .paths import _data_dir, _settings_path
 
 # 工具调用轮数默认值：三处（本文件 / routes/agent/config.py / tools/specs.py）都引用这里，
@@ -220,7 +221,7 @@ def _clean_agent(raw):
 def _load_settings():
     settings = {
         "workflow_order": [],
-        # 工作流启用状态：{工作流名: bool}，未记录的工作流默认开启。
+        # 工作流启用状态：{工作流名: bool}，未记录的工作流默认关闭。
         # 关闭后不会出现在画布节点的工作流选择器里，工作流库里仍可重新打开
         "enabled_workflows": {},
         "fab_position": None,
@@ -309,7 +310,19 @@ def _save_settings(workflow_order=None, fab_position=None, keymap=None, agent=No
         settings["theme"] = _clean_theme(theme)
     if translate is not None:
         settings["translate"] = _clean_translate(translate)
+    target = _settings_path()
     os.makedirs(_data_dir(), exist_ok=True)
-    with open(_settings_path(), "w", encoding="utf-8") as handle:
-        json.dump(settings, handle, ensure_ascii=False, indent=2)
+    tmp = f"{target}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(settings, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
     return _load_settings()

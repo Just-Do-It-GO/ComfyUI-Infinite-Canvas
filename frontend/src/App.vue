@@ -112,7 +112,7 @@
 
     <component v-for="dialog in dialogs" :is="dialog.component" :key="dialog.key" />
 
-    <!-- 内嵌 ComfyUI 原生节点图编辑器：常驻并在后台预加载，点开即进编辑，无启动闪屏 -->
+    <!-- 内嵌 ComfyUI 原生节点图编辑器：懒加载后复用同一个 iframe，避免后台常驻第二套前端 -->
     <WorkflowEditorModal
       :name="editorTarget"
       @close="editorTarget = ''"

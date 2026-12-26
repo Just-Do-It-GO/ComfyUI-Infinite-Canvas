@@ -1,7 +1,9 @@
 """工作流接口：列表、排序、读写、删除、字段定义读写。"""
 
+import asyncio
 import json
 import os
+import threading
 from aiohttp import web
 from ..core.settings import _load_settings, _save_settings
 from ..core.native_sync import (
@@ -27,7 +29,25 @@ from ..core.workflows import (
 )
 
 
-async def list_workflows(request):
+def _atomic_write_json(path, payload):
+    """原子写 JSON，避免写盘中断损坏工作流/字段配置"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+
+
+def _list_workflows_with_meta():
     enabled_map = _load_settings().get("enabled_workflows", {})
     items = []
     for item in _list_workflows():
@@ -36,10 +56,14 @@ async def list_workflows(request):
             {
                 **item,
                 "fields": len(_load_fields(name)),
-                "enabled": enabled_map.get(name, False),
+                "enabled": enabled_map.get(name, False) is True,
             }
         )
-    return web.json_response({"workflows": items})
+    return items
+
+
+async def list_workflows(request):
+    return web.json_response({"workflows": await asyncio.to_thread(_list_workflows_with_meta)})
 
 
 async def set_workflow_enabled(request):
@@ -97,6 +121,16 @@ def _api_to_ui(name, api):
     for nid in ids:
         dep_level(nid)
 
+    # API 节点 id 是字符串，UI 节点 id 必须是唯一整数；建立稳定映射避免连线断裂
+    id_map = {}
+    used_ids = set()
+    for idx, nid in enumerate(ids, start=1):
+        candidate = int(nid) if str(nid).isdigit() and int(nid) > 0 else idx
+        while candidate in used_ids:
+            candidate = max(used_ids) + 1
+        used_ids.add(candidate)
+        id_map[nid] = candidate
+
     rows = {}
     nodes = []
     links = []
@@ -109,14 +143,18 @@ def _api_to_ui(name, api):
         inputs = []
         widgets_values = []
         for key, value in (info.get("inputs") or {}).items():
-            if isinstance(value, list) and len(value) == 2 and str(value[0]) in api:
+            if isinstance(value, list) and len(value) == 2 and str(value[0]) in id_map:
+                try:
+                    slot = int(value[1])
+                except (TypeError, ValueError):
+                    slot = 0
                 inputs.append({"name": key, "type": "*", "link": link_id})
-                links.append([link_id, str(value[0]), int(value[1]), nid, key, "*"])
+                links.append([link_id, id_map[str(value[0])], slot, id_map[nid], key, "*"])
                 link_id += 1
             else:
                 widgets_values.append(value)
         node = {
-            "id": int(nid) if str(nid).isdigit() else len(nodes) + 1,
+            "id": id_map[nid],
             "type": info.get("class_type", ""),
             "pos": [level * 260, row * 140],
             "size": [220, 100],
@@ -145,26 +183,61 @@ def _api_to_ui(name, api):
     }
 
 
-async def get_workflow_ui(request):
-    """取原生 UI 格式工作流，供内嵌 ComfyUI 节点编辑器加载。"""
-    name = _safe_name(request.match_info.get("name", ""))
-    if not name:
-        return web.json_response({"error": "工作流名无效"}, status=400)
+def _do_get_workflow_ui(name):
     path = _source_ui_path(name)
     if path:
         try:
             with open(path, "r", encoding="utf-8") as handle:
                 raw = json.load(handle)
             if isinstance(raw, dict) and isinstance(raw.get("nodes"), list):
-                return web.json_response({"name": name, "workflow": raw, "source": "native"})
+                return {"name": name, "workflow": raw, "source": "native"}, None
         except Exception as exc:
-            return web.json_response({"error": f"读取原生工作流失败: {exc}"}, status=500)
+            return None, f"读取原生工作流失败: {exc}"
     api = _read_workflow(name)
     if api is None:
-        return web.json_response({"error": "工作流不存在"}, status=404)
-    return web.json_response(
-        {"name": name, "workflow": _api_to_ui(name, api), "source": "api_fallback"}
-    )
+        return None, "工作流不存在"
+    return {"name": name, "workflow": _api_to_ui(name, api), "source": "api_fallback"}, None
+
+
+async def get_workflow_ui(request):
+    """取原生 UI 格式工作流，供内嵌 ComfyUI 节点编辑器加载。"""
+    name = _safe_name(request.match_info.get("name", ""))
+    if not name:
+        return web.json_response({"error": "工作流名无效"}, status=400)
+    result, error = await asyncio.to_thread(_do_get_workflow_ui, name)
+    if error:
+        return web.json_response(
+            {"error": error}, status=404 if error == "工作流不存在" else 500
+        )
+    return web.json_response(result)
+
+
+def _do_save_workflow_ui(name, raw):
+    source_dir = detect_source_dir(load_config())
+    if not source_dir:
+        try:
+            import folder_paths
+            source_dir = os.path.join(
+                folder_paths.get_user_directory(), "default", "workflows"
+            )
+        except Exception as exc:
+            return None, f"无法确定原生工作流目录: {exc}"
+    os.makedirs(source_dir, exist_ok=True)
+    # 优先覆盖原文件名，避免名字里的下划线/空格差异生成第二份
+    target = _source_ui_path(name) or os.path.join(source_dir, f"{name}.json")
+    _atomic_write_json(target, raw)
+    report = sync_once()
+    settings = _load_settings()
+    enabled_map = dict(settings.get("enabled_workflows", {}))
+    enabled_map[name] = True
+    _save_settings(enabled_workflows=enabled_map)
+    return {
+        "name": name,
+        "enabled": True,
+        "source_path": target,
+        "synced": report.get("synced", []),
+        "failed": report.get("failed", []),
+    }, None
 
 
 async def save_workflow_ui(request):
@@ -177,36 +250,10 @@ async def save_workflow_ui(request):
     raw = payload.get("workflow")
     if not name or not isinstance(raw, dict) or not isinstance(raw.get("nodes"), list):
         return web.json_response({"error": "缺少合法的 UI 格式工作流"}, status=400)
-
-    source_dir = detect_source_dir(load_config())
-    if not source_dir:
-        try:
-            import folder_paths
-            source_dir = os.path.join(
-                folder_paths.get_user_directory(), "default", "workflows"
-            )
-        except Exception as exc:
-            return web.json_response({"error": f"无法确定原生工作流目录: {exc}"}, status=500)
-    os.makedirs(source_dir, exist_ok=True)
-    # 优先覆盖原文件名，避免名字里的下划线/空格差异生成第二份
-    target = _source_ui_path(name) or os.path.join(source_dir, f"{name}.json")
-    with open(target, "w", encoding="utf-8") as handle:
-        json.dump(raw, handle, ensure_ascii=False, indent=2)
-
-    report = sync_once()
-    settings = _load_settings()
-    enabled_map = dict(settings.get("enabled_workflows", {}))
-    enabled_map[name] = True
-    _save_settings(enabled_workflows=enabled_map)
-    return web.json_response(
-        {
-            "name": name,
-            "enabled": True,
-            "source_path": target,
-            "synced": report.get("synced", []),
-            "failed": report.get("failed", []),
-        }
-    )
+    result, error = await asyncio.to_thread(_do_save_workflow_ui, name, raw)
+    if error:
+        return web.json_response({"error": error}, status=500)
+    return web.json_response(result)
 
 
 async def set_all_workflows_enabled(request):
@@ -292,7 +339,8 @@ async def save_fields(request):
         return web.json_response({"error": "请求体不是合法 JSON"}, status=400)
 
     fields = _clean_fields(payload.get("fields"), workflow)
-    _save_fields(name, fields)
+    reset_removed = payload.get("reset") is True
+    await asyncio.to_thread(_save_fields, name, fields, reset_removed)
     return web.json_response({"fields": _public_fields(name, workflow)})
 
 
@@ -310,10 +358,14 @@ async def native_sync_run(request):
     except Exception:
         payload = {}
     updates = payload.get("config") if isinstance(payload.get("config"), dict) else {}
-    if updates:
-        save_config(updates)
-    report = sync_once()
-    return web.json_response({"report": report, "status": sync_status()})
+
+    def _run():
+        if updates:
+            save_config(updates)
+        report = sync_once()
+        return {"report": report, "status": sync_status()}
+
+    return web.json_response(await asyncio.to_thread(_run))
 
 
 def _bring_folder_to_front(path):

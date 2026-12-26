@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import threading
 from .paths import _workflow_dir
 from .settings import _load_settings
 
@@ -349,12 +350,13 @@ def _preview_node_ids(workflow):
     ]
 
 
-def _save_fields(name, fields):
+def _save_fields(name, fields, reset_removed=False):
     """保存字段配置，同时记录用户主动关闭的自动推断字段。
 
     后台原生同步器每 3 秒按 API 工作流推断默认字段并增量合并；若不记录
     用户删掉的字段，下次扫描就会把它们重新加回来。这里把「自动推断中未保留」
     的字段写入 removed 黑名单，同步器据此跳过。
+    reset_removed=True 时清空黑名单，恢复默认自动字段。
     """
     from .native_sync import auto_fields_of
 
@@ -365,7 +367,7 @@ def _save_fields(name, fields):
         for item in fields
         if isinstance(item, dict)
     }
-    removed = sorted({
+    removed = [] if reset_removed else sorted({
         "{}:{}".format(str(item.get("nodeId") or ""), str(item.get("key") or ""))
         for item in inferred
         if (str(item.get("nodeId") or ""), str(item.get("key") or "")) not in kept
@@ -373,9 +375,21 @@ def _save_fields(name, fields):
     payload = {"fields": fields}
     if removed:
         payload["removed"] = removed
+    target = _fields_path(name)
     os.makedirs(_workflow_dir(), exist_ok=True)
-    with open(_fields_path(name), "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    tmp = f"{target}.tmp.{os.getpid()}.{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
 
 
 def _delete_fields(name):
